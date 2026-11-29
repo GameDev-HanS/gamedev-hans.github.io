@@ -106,6 +106,17 @@
     "trailer": "qgJBFa952mY"
   },
   {
+    "slug": "split-fiction",
+    "title": "스플릿 픽션",
+    "titleEn": "Split Fiction",
+    "platforms": ["PC (Steam)"],
+    "status": "cleared",
+    "playtime": 12.6,
+    "startedAt": "2026-11-27",
+    "endedAt": "2026-11-29",
+    "trailer": "es6YsZUxLpE"
+  },
+  {
     "slug": "slay-the-spire-2",
     "title": "Slay the Spire 2",
     "platforms": ["PC (Steam)"],
