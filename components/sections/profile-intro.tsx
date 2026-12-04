@@ -27,7 +27,7 @@ export function ProfileIntro({ profile, locale = "ko" }: { profile: Profile; loc
   ].filter((list) => list.items.length > 0)
 
   return (
-    <section className="border-b py-12 sm:py-16">
+    <section className="divider-b py-12 sm:py-16">
       <Container className="flex flex-col gap-6 sm:flex-row sm:items-center sm:gap-10">
         {/* 사진이 없거나 불러오지 못하면(로드 전 포함) 이니셜이 보입니다. */}
         {/* 사진 원본 비율(세로 3:4)의 각진 네모. shadcn Avatar 기본 원형·정사각형을 덮어씀 */}

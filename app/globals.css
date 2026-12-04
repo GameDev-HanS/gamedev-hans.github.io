@@ -155,6 +155,48 @@
   }
 }
 
+/* 섹션 구분선: 화면 끝까지 늘어나지 않고 본문(components/layout/container.tsx) 폭만큼만 그립니다.
+   Container와 같은 값(max-w-6xl, 좌우 여백 px-4 / sm:px-6 / lg:px-8)으로 맞춥니다.
+   divider-b는 아래, divider-t는 위에 선을 긋습니다 (홈 섹션들·푸터). */
+@utility divider-b {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    width: min(calc(100% - 2rem), 72rem - 2rem);
+    transform: translateX(-50%);
+    border-bottom: 1px solid var(--border);
+    pointer-events: none;
+    @media (width >= 40rem) {
+      width: min(calc(100% - 3rem), 72rem - 3rem);
+    }
+    @media (width >= 64rem) {
+      width: min(calc(100% - 4rem), 72rem - 4rem);
+    }
+  }
+}
+@utility divider-t {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: min(calc(100% - 2rem), 72rem - 2rem);
+    transform: translateX(-50%);
+    border-top: 1px solid var(--border);
+    pointer-events: none;
+    @media (width >= 40rem) {
+      width: min(calc(100% - 3rem), 72rem - 3rem);
+    }
+    @media (width >= 64rem) {
+      width: min(calc(100% - 4rem), 72rem - 4rem);
+    }
+  }
+}
+
 /* 링크·메뉴: 호버·키보드 포커스 시 글자와 밑줄이 포인트 색으로 바뀝니다.
    밑줄은 평소에도 투명하게 그려 두어(두께·간격 고정) 바뀔 때 레이아웃이 밀리지 않습니다.
    태그 칩(T-307)·이전/다음 링크(T-302)도 이 클래스를 씁니다. */

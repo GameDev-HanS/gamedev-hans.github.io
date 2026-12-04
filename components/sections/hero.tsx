@@ -14,7 +14,7 @@ import { UI, localePath, type Locale } from "@/lib/i18n"
 export function Hero({ locale = "ko" }: { locale?: Locale }) {
   const t = UI[locale]
   return (
-    <section className="border-b py-20 sm:py-28">
+    <section className="divider-b py-20 sm:py-28">
       <Container>
         {/* 헤더 차례 등장(약 0.6초)과 겹쳐 이어지도록 조금 늦게 시작 */}
         <Stagger delay={0.25} className="flex flex-col items-start gap-6">

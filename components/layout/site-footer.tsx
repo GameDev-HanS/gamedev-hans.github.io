@@ -10,7 +10,7 @@ import packageJson from "@/package.json"
 // 외부 링크는 content/profile.json의 links (T-207). 로더가 http/https만 허용해 이메일·전화 링크는 없습니다.
 export function SiteFooter({ links, music }: { links: Profile["links"]; music: BackgroundMusic | null }) {
   return (
-    <footer className="border-t py-6">
+    <footer className="divider-t py-6">
       <Container className="flex flex-col gap-3 text-xs text-muted-foreground">
         <div className="flex flex-col items-center justify-between gap-2 sm:flex-row">
           <p>

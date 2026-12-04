@@ -20,7 +20,7 @@ export function CareerTimeline({ items, locale = "ko" }: { items: readonly Timel
   const t = UI[locale]
 
   return (
-    <Section title={t.careerTitle} className="border-b">
+    <Section title={t.careerTitle} className="divider-b">
       <ol className="relative flex flex-col gap-8 border-l border-border pl-8 sm:ml-2">
         {items.map((item) => {
           const Icon = TYPE_ICON[item.type]

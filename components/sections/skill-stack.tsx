@@ -16,7 +16,7 @@ export function SkillStack({ skills, locale = "ko" }: { skills: readonly Skill[]
   if (groups.length === 0) return null
 
   return (
-    <Section title={t.skillStack} className="border-b">
+    <Section title={t.skillStack} className="divider-b">
       <dl className="flex flex-col gap-5">
         {groups.map((group, index) => (
           // dl 안에서는 dt·dd를 div 한 겹으로만 묶을 수 있어, Stagger(div, 움직이지 않음)가 묶음이자

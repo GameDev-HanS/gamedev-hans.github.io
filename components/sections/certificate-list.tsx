@@ -10,7 +10,7 @@ export function CertificateList({ items, locale = "ko" }: { items: readonly Time
   if (items.length === 0) return null
 
   return (
-    <Section title={UI[locale].certificates} className="border-b">
+    <Section title={UI[locale].certificates} className="divider-b">
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {items.map((item, index) => (
           <Reveal as="li" key={`${item.period}-${item.title}`} delay={index * 0.05}>
