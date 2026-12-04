@@ -4,9 +4,8 @@ import { notFound } from "next/navigation"
 import { Container } from "@/components/layout/container"
 import { PostList } from "@/components/sections/post-list"
 import { PageHeader } from "@/components/shared/page-header"
-import { TagFilter } from "@/components/shared/tag-list"
 import { pageMetadata } from "@/lib/metadata"
-import { getAllPosts, getAllTags, getPostsByTag } from "@/lib/posts"
+import { getAllTags, getPostsByTag } from "@/lib/posts"
 
 // 빌드 시 글에 쓰인 태그마다 정적 페이지를 만들고, 그 밖의 주소는 404(GAME OVER)
 export function generateStaticParams() {
@@ -33,7 +32,8 @@ export async function generateMetadata({ params }: PageProps<"/blog/tags/[tag]">
   })
 }
 
-// 태그별 글 목록: /blog와 같은 구성(제목 → 태그 선택 → 글 카드)이고, 태그 선택에서 이 태그가 강조됩니다.
+// 태그별 글 목록 (글 상세의 태그 칩에서 들어옴): 제목 → 글 카드.
+// 목록 위 태그 선택 칩은 v1.2.0에서 분류 트리·검색바로 바뀌어 없습니다.
 export default async function TagPage({ params }: PageProps<"/blog/tags/[tag]">) {
   const tag = findTag((await params).tag)
   if (!tag) notFound()
@@ -41,7 +41,6 @@ export default async function TagPage({ params }: PageProps<"/blog/tags/[tag]">)
   return (
     <Container className="flex flex-col gap-8 py-12">
       <PageHeader title={`#${tag.label}`} description={describe(tag.label, tag.count)} />
-      <TagFilter tags={getAllTags()} total={getAllPosts().length} current={tag.slug} />
       <PostList posts={getPostsByTag(tag.slug)} />
     </Container>
   )

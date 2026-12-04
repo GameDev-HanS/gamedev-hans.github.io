@@ -1,6 +1,6 @@
 # 콘텐츠 관리
 
-> 갱신: 2026-11-16 · 현재 버전 v1.1.2
+> 갱신: 2026-12-04 · 현재 버전 v1.2.0
 
 개발 로드맵(T-번호)은 v1.1.2로 마쳤습니다. 이제 사이트는 **파일을 추가·수정해서 업데이트**합니다. 이 문서는 추가할 수 있는 정보와 지금 채워진 정도를 관리합니다.
 
@@ -28,7 +28,7 @@
 
 ## 1. 블로그 글
 
-- [ ] 새 글 (`content/posts/<slug>.mdx`, 태그는 영문 slug, 새 태그는 `content/tags.json`에 한글 이름)
+- [ ] 새 글 (`content/posts/<slug>.mdx`, `category` 필수(`client/unity`·`client/unreal`·`server/db`·`server/network`·`daily`), 고칠 때마다 `history`에 한 줄, 태그는 영문 slug, 새 태그는 `content/tags.json`에 한글 이름)
 - [ ] (선택) 영어판 `content/posts/en/<slug>.mdx` — title·summary만 frontmatter
 - 사진은 WebP 가로 1600px, 영상은 Supabase에 올리고 `<Video>` (가이드 2·3장)
 

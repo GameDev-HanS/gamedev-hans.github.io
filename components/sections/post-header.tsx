@@ -4,7 +4,7 @@ import { LanguagesIcon } from "lucide-react"
 
 import { TagList } from "@/components/shared/tag-list"
 import { withBasePath } from "@/lib/base-path"
-import { localePath, type Locale } from "@/lib/i18n"
+import { UI, localePath, type Locale } from "@/lib/i18n"
 import type { Post } from "@/lib/posts"
 
 // 다른 언어판 링크 문구. 읽을 사람이 그 언어 사용자라서 링크 글자는 상대 언어로 적습니다.
@@ -13,7 +13,7 @@ const OTHER_LANGUAGE = {
   en: { locale: "ko", label: "한국어로 읽기" },
 } as const satisfies Record<Locale, { locale: Locale; label: string }>
 
-// 글 상세 상단: 작성일, 제목, 태그, (다른 언어판이 있으면) 언어 링크, 대표 이미지
+// 글 상세 상단: 분류·작성일, 제목, 태그, (다른 언어판이 있으면) 언어 링크, 대표 이미지
 // locale "en": 영어판 글. 태그 페이지가 영어판에 없어 태그 칩은 링크 없이 보여 줍니다 (v1.1.0)
 export function PostHeader({
   post,
@@ -28,9 +28,19 @@ export function PostHeader({
   const other = OTHER_LANGUAGE[locale]
   return (
     <header className="flex flex-col gap-4 border-b pb-8">
-      <time dateTime={post.date} className="font-mono text-xs text-muted-foreground">
-        {post.date}
-      </time>
+      {/* 분류 › 작성일 (수정일). 한국어 글의 분류는 누르면 분류별 글 목록(/blog/category/...)으로 */}
+      <p className="flex flex-wrap items-center gap-x-2 font-mono text-xs text-muted-foreground">
+        {locale === "ko" ? (
+          <Link href={`/blog/category/${post.category.path.join("/")}`} className="link-hover font-sans text-primary">
+            {post.category.labels.join(" › ")}
+          </Link>
+        ) : (
+          <span className="font-sans text-primary">{post.category.labels.join(" › ")}</span>
+        )}
+        <span aria-hidden>·</span>
+        <time dateTime={post.date}>{post.date}</time>
+        {post.updated && <span>({UI[locale].updated(post.updated)})</span>}
+      </p>
       <h1 className="font-heading text-2xl font-bold tracking-tight sm:text-4xl">{post.title}</h1>
       <p className="text-sm text-muted-foreground">{post.summary}</p>
       {/* 태그 칩: 한국어 글은 누르면 태그별 글 목록(/blog/tags/<slug>)으로 */}

@@ -1,0 +1,21 @@
+[
+  {
+    "slug": "client",
+    "label": "클라이언트",
+    "labelEn": "Client",
+    "children": [
+      { "slug": "unity", "label": "Unity", "labelEn": "Unity" },
+      { "slug": "unreal", "label": "Unreal", "labelEn": "Unreal" }
+    ]
+  },
+  {
+    "slug": "server",
+    "label": "서버",
+    "labelEn": "Server",
+    "children": [
+      { "slug": "db", "label": "DB", "labelEn": "DB" },
+      { "slug": "network", "label": "Network", "labelEn": "Network" }
+    ]
+  },
+  { "slug": "daily", "label": "취미/일상", "labelEn": "Hobbies & Life" }
+]

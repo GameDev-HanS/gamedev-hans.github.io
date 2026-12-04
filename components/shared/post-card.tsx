@@ -71,9 +71,12 @@ export function PostCard({
             )}
           </div>
           <div className="flex flex-1 flex-col gap-2 px-(--card-spacing)">
-            <time dateTime={post.date} className="font-mono text-xs text-muted-foreground">
-              {post.date}
-            </time>
+            {/* 분류, 그 아래 작성일 (마지막 수정일이 작성일보다 뒤면 함께) */}
+            <p className="text-xs font-medium text-primary/80">{post.category.labels.join(" › ")}</p>
+            <p className="flex flex-wrap gap-x-2 font-mono text-xs text-muted-foreground">
+              <time dateTime={post.date}>{post.date}</time>
+              {post.updated && <span>({t.updated(post.updated)})</span>}
+            </p>
             <Heading className="font-heading text-base font-semibold transition-colors group-hover:text-primary">
               {post.title}
             </Heading>

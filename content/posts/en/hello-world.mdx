@@ -3,24 +3,27 @@ title: Starting HanS Dev Log
 summary: The first post on a blog where I document my game development studies and everyday life.
 ---
 
-## First Post
+## About This Blog
 
 On this blog, I write about what I learn and what I build while studying **game development**.
 
-Topics I plan to cover:
-
-- Engines and graphics
-- Gameplay programming
-- Devlogs
+### Categories
 
 | Category | What it covers |
 | -------- | -------------- |
-| Study | Notes on new concepts I've learned |
-| Development | Features I've built and how I built them |
+| Client › Unity | Studying and building with Unity |
+| Client › Unreal | Studying and building with Unreal Engine |
+| Server › DB | Database design and usage |
+| Server › Network | Networking and multiplayer |
+| Hobbies & Life | Games and everyday life |
 
-## Code Example
+### Post Structure
 
-Here is a simple C# script that rotates an object in Unity.
+Every post is organized as **History → Contents → Body**. When I update a post, I add the date and what changed to its history.
+
+## Code Examples
+
+### Unity C# — Rotating an Object
 
 ```csharp
 using UnityEngine;
@@ -36,7 +39,7 @@ public class Spinner : MonoBehaviour
 }
 ```
 
-Here is an HLSL shader function that multiplies a texture's color by a brightness value.
+### HLSL — Adjusting Texture Brightness
 
 ```hlsl
 float4 ApplyBrightness(Texture2D tex, SamplerState samp, float2 uv, float brightness)
@@ -46,7 +49,7 @@ float4 ApplyBrightness(Texture2D tex, SamplerState samp, float2 uv, float bright
 }
 ```
 
-Code blocks without a language specified are shown without syntax highlighting.
+### Blocks Without a Language
 
 ```
 Build → Test → Deploy
@@ -57,5 +60,7 @@ Build → Test → Deploy
 I keep a record of my gameplay as video.
 
 <Video src="https://kasyejrysxnrdgczvbjs.supabase.co/storage/v1/object/public/videos/15_win_streak.mp4" title="15-win streak gameplay video" />
+
+## Links
 
 You can find my other work on [GitHub](https://github.com/GameDev-HanS).

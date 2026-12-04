@@ -6,6 +6,7 @@ import { ArrowLeftIcon } from "lucide-react"
 import { Container } from "@/components/layout/container"
 import { PostHeader } from "@/components/sections/post-header"
 import { PostNav } from "@/components/sections/post-nav"
+import { PostOutline } from "@/components/sections/post-outline"
 import { PostProse } from "@/components/shared/post-prose"
 import { buttonVariants } from "@/components/ui/button"
 import { pageMetadata } from "@/lib/metadata"
@@ -50,6 +51,8 @@ export default async function PostPage({ params }: PageProps<"/blog/[slug]">) {
     <Container className="max-w-3xl py-12">
       <article className="flex flex-col gap-10">
         <PostHeader post={post} hasOtherLanguage={post.hasEnglish} />
+        {/* 히스토리 → 목차 → 내용 (v1.2.0) */}
+        <PostOutline post={post} />
         <PostProse>
           <Body />
         </PostProse>

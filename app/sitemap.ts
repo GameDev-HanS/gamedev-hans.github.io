@@ -4,7 +4,7 @@ import { siteConfig } from "@/config/site"
 import { siteUrl } from "@/lib/base-path"
 import { getGameYears, getGamesByYear } from "@/lib/games"
 import { localePath } from "@/lib/i18n"
-import { getAllPosts, getAllTags, getPostsByTag } from "@/lib/posts"
+import { getAllCategoryPaths, getAllPosts, getAllTags, getPostsByCategory, getPostsByTag } from "@/lib/posts"
 
 // 정적 내보내기(output: 'export')에서는 빌드 시 파일로 생성되도록 명시
 export const dynamic = "force-static"
@@ -26,10 +26,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
       { url: abs(localePath("en", item.href)), lastModified: new Date(), alternates },
     ]
   })
-  // 블로그 글 (수정일 대신 작성일 사용). 번역본이 있으면 영어 글도 넣고 서로 연결
+  // 블로그 글 (수정일 = 히스토리의 마지막 수정일, 없으면 작성일). 번역본이 있으면 영어 글도 넣고 서로 연결
   const posts = getAllPosts().flatMap((post) => {
     const href = `/blog/${post.slug}`
-    const ko = { url: abs(href), lastModified: new Date(`${post.date}T00:00:00Z`) }
+    const ko = { url: abs(href), lastModified: new Date(`${post.updated ?? post.date}T00:00:00Z`) }
     if (!post.hasEnglish) return [ko]
     const alternates = languages(href)
     return [
@@ -42,6 +42,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     url: `${siteUrl}/blog/tags/${tag.slug}`,
     lastModified: new Date(`${getPostsByTag(tag.slug)[0].date}T00:00:00Z`),
   }))
+  // 분류별 글 목록 (글이 있는 분류만, 수정일 = 그 분류 글 중 가장 최근 작성일, v1.2.0)
+  const categories = getAllCategoryPaths().flatMap((path) => {
+    const latest = getPostsByCategory(path)[0]
+    return latest
+      ? [{ url: `${siteUrl}/blog/category/${path.join("/")}`, lastModified: new Date(`${latest.date}T00:00:00Z`) }]
+      : []
+  })
   // 연도별 플레이 게임 페이지 (/games는 전체 보기라 메뉴 경로로 이미 포함). 영어판도 함께 넣고 서로 연결 (v1.1.2)
   // 수정일 = 그해 게임의 가장 늦은 시작일·끝낸 날, 날짜가 없으면 생략
   const gameYears = getGameYears().flatMap((year) => {
@@ -58,5 +65,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
       { url: abs(localePath("en", href)), ...lastModified, alternates },
     ]
   })
-  return [...pages, ...posts, ...tags, ...gameYears]
+  return [...pages, ...posts, ...tags, ...categories, ...gameYears]
 }
