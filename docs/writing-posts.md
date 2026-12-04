@@ -324,6 +324,9 @@ ffmpeg -i 원본.mp4 -vf "scale=-2:'min(1080,ih)'" -c:v libx264 -preset slow -cr
 ---
 title: Understanding the Game Loop
 summary: One-line summary in English.
+history:
+  - { date: 2026-11-20, note: First published }
+  - { date: 2026-11-25, note: Added example code }
 ---
 
 ## First heading
@@ -331,7 +334,8 @@ summary: One-line summary in English.
 Body text in English...
 ```
 
-- frontmatter에는 **`title`과 `summary`만** 적습니다. 날짜·태그·대표 이미지는 한국어 원문 것을 그대로 씁니다 (다른 필드를 적으면 빌드 실패).
+- frontmatter에는 **`title`, `summary`, (선택) `history`만** 적습니다. 날짜·태그·대표 이미지는 한국어 원문 것을 그대로 씁니다 (다른 필드를 적으면 빌드 실패).
+- `history`는 영어로 쓴 수정 이력입니다. 적으면 영어 페이지에 히스토리와 "Updated 날짜"가 보이고, 적지 않으면 영어 페이지에서는 숨깁니다 (한국어 설명이 섞이지 않게). 형식은 한국어 글의 `history`와 같고, 한국어 글을 고쳐 번역도 고쳤다면 양쪽에 한 줄씩 추가합니다.
 - 본문은 한국어 글과 같은 순서로 옮깁니다. 코드 블록은 코드는 그대로 두고 **주석만** 번역합니다. `<Video title>`도 영어로 적습니다.
 - 같은 이름의 한국어 원문이 없으면 빌드 실패입니다.
 - 번역본이 있는 글은 `/blog` 카드에 **EN** 표시가 붙고, 글 상단에 "Read in English" 링크가 생깁니다. 영어판에는 태그별 글 목록이 없어 태그 칩은 영문 slug로 표시만 됩니다.

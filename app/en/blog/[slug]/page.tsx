@@ -52,8 +52,8 @@ export default async function EnglishPostPage({ params }: PageProps<"/en/blog/[s
       <article className="flex flex-col gap-10">
         {/* 영어판은 언제나 한국어 원문이 있어 "한국어로 읽기" 링크를 보여 줌 */}
         <PostHeader post={post} locale="en" hasOtherLanguage />
-        {/* 목차 → 내용 (수정 이력은 원문 기준이라 영어판에서는 숨김, v1.2.0) */}
-        <PostOutline post={post} locale="en" showHistory={false} />
+        {/* 히스토리(번역본에 영어 history가 있을 때) → 목차 → 내용 */}
+        <PostOutline post={post} locale="en" />
         <PostProse>
           <Body />
         </PostProse>

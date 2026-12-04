@@ -6,18 +6,11 @@ const box = "flex flex-col gap-3 border bg-card/40 p-5"
 const boxTitle = "font-mono text-xs tracking-wider text-muted-foreground uppercase"
 
 // 글 상세의 '히스토리 → 목차' 블록 (v1.2.0). 모든 글을 히스토리 / 목차 / 내용 순서로 정돈해 보여 줍니다.
-// - 히스토리: frontmatter history(글 수정 이력). 영어판은 원문 기준 이력이라 보여 주지 않습니다 (showHistory)
+// - 히스토리: frontmatter history(글 수정 이력). 영어판은 번역본에 영어 history를 적었을 때만 보이고, 이력이 없으면 블록을 숨깁니다
 // - 목차: 본문 ##·### 제목에서 빌드 시 만든 목록. 누르면 그 제목으로 이동하고, 제목이 없으면 블록을 숨깁니다
-export function PostOutline({
-  post,
-  locale = "ko",
-  showHistory = true,
-}: {
-  post: Post
-  locale?: Locale
-  showHistory?: boolean
-}) {
+export function PostOutline({ post, locale = "ko" }: { post: Post; locale?: Locale }) {
   const t = UI[locale]
+  const showHistory = post.history.length > 0
   if (!showHistory && post.toc.length === 0) return null
 
   return (

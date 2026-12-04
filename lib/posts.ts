@@ -26,6 +26,29 @@ const PUBLIC_DIR = path.join(process.cwd(), "public")
 const yamlDate = (example: string) =>
   z.preprocess((value) => (value instanceof Date ? value.toISOString().slice(0, 10) : value), dateString(example))
 
+/** 글 수정 이력(선택): 오래된 것부터 날짜순 { date, note } 목록. 한국어 글과 영어 번역본이 함께 씁니다 */
+const historySchema = (exampleNote: string) =>
+  z
+    .array(
+      z.object({
+        date: yamlDate(`- { date: 2026-12-04, note: ${exampleNote} }`),
+        note: z.string(required(`note: ${exampleNote}`)).trim().min(1, "설명이 비어 있습니다"),
+      })
+    )
+    .refine(
+      (items) => items.every((item, i) => i === 0 || items[i - 1].date <= item.date),
+      "날짜가 오래된 것부터 차례대로 적혀 있어야 합니다"
+    )
+    .optional()
+
+type HistoryItem = { date: string; note: string }
+
+/** 마지막 수정일: 이력의 마지막 날짜가 작성일보다 뒤일 때만 */
+function lastUpdate(history: HistoryItem[], date: string): string | undefined {
+  const last = history.at(-1)?.date
+  return last && last > date ? last : undefined
+}
+
 const frontmatterSchema = z.object({
   title: z.string(required("title: 게임 루프 이해하기")).trim().min(1, "제목이 비어 있습니다"),
   date: yamlDate("date: 2026-11-09"),
@@ -35,18 +58,7 @@ const frontmatterSchema = z.object({
     .string(required("category: client/unity"))
     .regex(/^[a-z0-9-]+(\/[a-z0-9-]+)?$/, "\"상위\" 또는 \"상위/하위\" 형식이어야 합니다 (예: client/unity, daily)"),
   // 글 수정 이력(선택): 오래된 것부터 날짜순 { date, note } 목록. 글 상세의 '히스토리' 블록에 표시
-  history: z
-    .array(
-      z.object({
-        date: yamlDate("- { date: 2026-12-04, note: 첫 작성 }"),
-        note: z.string(required("note: 첫 작성")).trim().min(1, "설명이 비어 있습니다"),
-      })
-    )
-    .refine(
-      (items) => items.every((item, i) => i === 0 || items[i - 1].date <= item.date),
-      "날짜가 오래된 것부터 차례대로 적혀 있어야 합니다"
-    )
-    .optional(),
+  history: historySchema("첫 작성"),
   tags: z
     .array(z.string().regex(SLUG, SLUG_MESSAGE), required("tags: [game-programming, devlog]"))
     .min(1, "태그를 1개 이상 적습니다")
@@ -88,8 +100,8 @@ export type Post = Omit<z.infer<typeof frontmatterSchema>, "tags" | "category" |
   tags: Tag[]
   /** 표시 이름을 붙인 분류 */
   category: PostCategory
-  /** 글 수정 이력 (오래된 것부터). frontmatter에 없으면 [{ date, note: "작성" }] */
-  history: { date: string; note: string }[]
+  /** 글 수정 이력 (오래된 것부터). 한국어 글은 frontmatter에 없으면 [{ date, note: "작성" }], 영어판은 번역본에 적은 것만 (없으면 []) */
+  history: HistoryItem[]
   /** 마지막 수정일 (history의 마지막 날짜, 작성일보다 뒤일 때만) */
   updated?: string
   /** 본문에 <Video> 컴포넌트가 있는지 (빌드 시 계산, 목록 카드의 "영상" 표시) */
@@ -293,7 +305,6 @@ function readPost(file: string): Post {
   }
 
   const history = parsed.data.history?.length ? parsed.data.history : [{ date: parsed.data.date, note: "작성" }]
-  const last = history.at(-1)!.date
 
   return {
     slug,
@@ -301,7 +312,7 @@ function readPost(file: string): Post {
     tags: parsed.data.tags.map(toTag),
     category,
     history,
-    ...(last > parsed.data.date && { updated: last }),
+    updated: lastUpdate(history, parsed.data.date),
     ...analyzeBody(content, where),
     hasEnglish: getEnglishEntries().has(slug),
   }
@@ -319,13 +330,15 @@ export const getAllPosts = cache((): Post[] =>
 
 // ── 영어판 (v1.1.0) ────────────────────────────────────────────────
 // content/posts/en/<slug>.mdx: 한국어 글과 같은 파일 이름으로 번역본을 둡니다.
-// frontmatter에는 title·summary만 적고, 날짜·태그·대표 이미지는 한국어 원문 것을 씁니다.
+// frontmatter에는 title·summary와 (선택) 영어 수정 이력 history만 적고, 날짜·태그·대표 이미지는 한국어 원문 것을 씁니다.
 const EN_POSTS_DIR = path.join(POSTS_DIR, "en")
 
 const enFrontmatterSchema = z
   .object({
     title: z.string(required("title: Understanding the Game Loop")).trim().min(1, "제목이 비어 있습니다"),
     summary: z.string(required("summary: One-line summary")).trim().min(1, "요약이 비어 있습니다"),
+    // 영어로 쓴 수정 이력(선택, v1.2.1). 적으면 영어 페이지에 히스토리·수정일이 보이고, 없으면 숨깁니다
+    history: historySchema("First published"),
   })
   // date·tags 등을 적으면 원문과 어긋날 수 있으므로 막습니다 (원문 값을 씀)
   .strict()
@@ -346,7 +359,7 @@ const getEnglishEntries = cache((): Map<string, EnglishEntry> => {
     const parsed = enFrontmatterSchema.safeParse(data)
     if (!parsed.success) {
       throw new Error(
-        `${where}: 영어 글 정보(frontmatter)가 올바르지 않습니다 (title·summary만 적습니다) — ${formatIssues(parsed.error)}`
+        `${where}: 영어 글 정보(frontmatter)가 올바르지 않습니다 (title·summary·history만 적습니다) — ${formatIssues(parsed.error)}`
       )
     }
     entries.set(slug, { ...parsed.data, ...analyzeBody(content, where) })
@@ -356,12 +369,15 @@ const getEnglishEntries = cache((): Map<string, EnglishEntry> => {
 
 /**
  * 원문 글을 영어판으로: 제목·요약·영상 여부·목차·본문은 번역본, 태그는 영문 slug를 그대로 표시 이름으로,
- * 분류는 영어 이름(labelEn)으로. 수정 이력·수정일은 원문 기준이라 영어판(상세·카드)에서는 보이지 않습니다.
+ * 분류는 영어 이름(labelEn)으로. 수정 이력·수정일은 번역본에 적은 영어 history 기준이고,
+ * 없으면 비워서 영어판(상세·카드)에 보이지 않습니다 (한국어 설명이 섞이지 않게).
  */
 function toEnglish(post: Post, entry: EnglishEntry): Post {
+  const history = entry.history ?? []
   return {
     ...post,
-    updated: undefined,
+    history,
+    updated: lastUpdate(history, post.date),
     title: entry.title,
     summary: entry.summary,
     hasVideo: entry.hasVideo,
@@ -406,6 +422,30 @@ export const getAllTags = cache((): (Tag & { count: number })[] => {
   }
   return [...counts.values()].sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug))
 })
+
+/** 검색 인덱스 한 항목 (/blog/search-index.json). 검색바가 처음 쓰일 때만 불러옵니다 (v1.2.1) */
+export type SearchIndexEntry = {
+  slug: string
+  /** 제목·요약·분류·태그·본문을 이어 NFC 정규화·소문자로 바꾼 문자열 */
+  text: string
+  /** 태그 표시 이름·slug (소문자). "#단어" 검색은 여기서만 찾음 */
+  tags: string[]
+}
+
+/** 모든 한국어 글의 검색 인덱스 (getAllPosts()와 같은 순서) */
+export function getSearchIndex(): SearchIndexEntry[] {
+  return getAllPosts().map((post) => {
+    const tags = post.tags.flatMap((tag) => [tag.label, tag.slug]).map((value) => value.normalize("NFC").toLowerCase())
+    return {
+      slug: post.slug,
+      text: [post.title, post.summary, ...post.category.labels, ...tags, post.searchText]
+        .join(" ")
+        .normalize("NFC")
+        .toLowerCase(),
+      tags,
+    }
+  })
+}
 
 /** 그 태그가 붙은 글을 최신순으로 돌려줍니다 (getAllPosts()와 같은 순서). 없으면 빈 배열. */
 export function getPostsByTag(tag: string): Post[] {
