@@ -14,7 +14,8 @@
     "labelEn": "Server",
     "children": [
       { "slug": "db", "label": "DB", "labelEn": "DB" },
-      { "slug": "network", "label": "Network", "labelEn": "Network" }
+      { "slug": "network", "label": "Network", "labelEn": "Network" },
+      { "slug": "multithread", "label": "멀티 스레드", "labelEn": "Multithreading" }
     ]
   },
   { "slug": "daily", "label": "취미/일상", "labelEn": "Hobbies & Life" }

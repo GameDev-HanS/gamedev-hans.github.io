@@ -1,5 +1,8 @@
 {
   "blog": "블로그",
   "devlog": "개발 일지",
-  "shader": "셰이더"
+  "shader": "셰이더",
+  "csharp": "C#",
+  "multithreading": "멀티스레드",
+  "game-server": "게임 서버"
 }

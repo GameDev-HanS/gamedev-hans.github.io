@@ -1,0 +1,370 @@
+---
+title: Four Pitfalls in Multithreaded Programming
+summary: |-
+  Written with the help of AI
+  Topic and concepts, structure, review and revisions : human
+history:
+  - { date: 2026-12-10, note: First published }
+---
+
+## Overview
+
+Multithreaded programming can run into problems that never happen in single-threaded programming.
+
+1. Code changed by compiler optimization
+2. Code reordered by the compiler and the CPU
+3. A race condition: the problem that happens when multiple threads access one value
+4. Memory visibility: one thread can't see data that another thread modified
+
+> **Key point: "If the result is the same for a single thread, the order may change."**
+>
+> Problems 1, 2, and 4 come from this rule.\
+> The compiler and the CPU are free to rewrite code within this rule, but **other threads are not part of that decision.**
+
+| Problem | Cause | What to do in C# |
+| ------- | ----- | ---------------- |
+| Compiler optimization | A variable that doesn't change inside a loop is read only once | `volatile`, `Volatile.Read` |
+| Reordering | Independent instructions run out of order | `Thread.MemoryBarrier`, `lock`, `Interlocked` |
+| Race condition | Threads modify one value at the same time | Atomicity (`Interlocked`, `lock`) |
+| Memory visibility | A value one core writes isn't visible to other cores right away | Same as compiler optimization and reordering |
+
+## 1. Compiler Optimization
+
+### [1 - 1]. Example: Code Changed by Compiler Optimization
+
+**When it happens:** Release builds
+
+```csharp
+internal class Program
+{
+    private static bool _stop = false;
+
+    private static void Main()
+    {
+        Thread worker = new Thread(ThreadMain);
+        worker.Start();
+
+        Thread.Sleep(1000);   // after one second,
+        _stop = true;         // tell the worker to stop
+
+        Console.WriteLine("Stop 요청");
+        worker.Join();        // wait until the worker finishes
+        Console.WriteLine("종료 완료");
+    }
+
+    private static void ThreadMain()
+    {
+        Console.WriteLine("스레드 시작");
+        while (_stop == false)
+        {
+            // wait for someone to set _stop to true
+        }
+        Console.WriteLine("스레드 종료");
+    }
+}
+```
+
+| Build | Result |
+| ----- | ------ |
+| Debug | Prints `스레드 종료` (thread finished) after one second and exits normally |
+| Release | Stops after printing `Stop 요청` (stop requested) and **never finishes** |
+
+### [1 - 2]. Cause
+
+Release builds let the JIT compiler optimize.\
+Looking only at `ThreadMain`, the JIT reasons like this:
+
+> "Nothing inside the loop changes `_stop`.\
+> So instead of reading it from memory every time, I can **read it once**."
+
+So the code actually runs as if it were written like this:
+
+```csharp
+if (_stop == false)
+{
+    while (true) { }   // never reads _stop again
+}
+```
+
+Pulling a value that doesn't change inside a loop out of the loop like this is called **loop-invariant code motion**, or **hoisting**.
+
+From a single thread's point of view, the result is the same, so this is a valid optimization.\
+But the fact that **another thread can change `_stop`** was never considered.
+
+Debug builds don't optimize, so the problem doesn't show up there.\
+This is a textbook cause of **"It works in Debug but not in Release."**
+
+### [1 - 3]. Fix: volatile
+
+The `volatile` keyword forces the compiler not to change the code through optimization.\
+The field is **read from and written to memory every time.**
+
+```csharp
+private static volatile bool _stop = false;
+```
+
+You can also use `Volatile.Read(ref _stop)` where you read it.\
+With this change, the Release build also exits normally after one second.
+
+## 2. Reordering and Memory Barriers
+
+### [2 - 1]. Example: The Program Doesn't Run in the Order the Code Is Written
+
+Two threads run at the same time.\
+Each one **writes 1 to its own variable (Store), then reads the other's (Load).**
+
+```csharp
+internal class Program
+{
+    private static int x, y, r1, r2;
+    private static int _ready;
+
+    private static void Thread1()
+    {
+        WaitBoth();
+        y = 1;      // ① Store y
+        r1 = x;     // ② Load x
+    }
+
+    private static void Thread2()
+    {
+        WaitBoth();
+        x = 1;      // ③ Store x
+        r2 = y;     // ④ Load y
+    }
+
+    // make both threads start as close to the same moment as possible
+    private static void WaitBoth()
+    {
+        Interlocked.Increment(ref _ready);
+        while (Volatile.Read(ref _ready) < 2) { }
+    }
+
+    private static void Main()
+    {
+        for (int count = 1; ; count++)
+        {
+            x = y = r1 = r2 = 0;
+            _ready = 0;
+
+            Task t1 = Task.Run(Thread1);
+            Task t2 = Task.Run(Thread2);
+            Task.WaitAll(t1, t2);
+
+            if (r1 == 0 && r2 == 0)
+            {
+                Console.WriteLine($"{count}번째 시도에서 r1 == 0, r2 == 0 발생!");
+                break;
+            }
+        }
+    }
+}
+```
+
+If the code ran in order, then no matter how ①–④ interleave, **at least one thread must read the 1 written by the other.**\
+The only possible results for `(r1, r2)` are `(0, 1)`, `(1, 0)`, and `(1, 1)`.\
+`(0, 0)` should be impossible.
+
+Yet when you run it, `(0, 0)` shows up.\
+In each thread, it behaved as if **the Load ran before the Store.**
+
+```
+Code order                  What actually happened
+Thread1: y = 1; r1 = x;     Thread1: r1 = x(0); y = 1;
+Thread2: x = 1; r2 = y;     Thread2: r2 = y(0); x = 1;
+```
+
+### [2 - 2]. Cause
+
+> **Key point: "If the result is the same for a single thread, the order may change."**
+>
+> The compiler and the CPU only have to preserve the result of **the running thread.**\
+> They don't care that another thread may be watching that order.
+
+Looking only at `Thread1`, `y = 1` and `r1 = x` touch **different variables**.\
+Whichever runs first, the result is the same for `Thread1`.\
+Instructions with no dependency between them can be moved into a faster order.
+
+Two things can change the order:
+
+- **The compiler** places independent instructions in a more efficient order.
+- **The CPU** is the main culprit in this example.\
+  Writing to memory (Store) is slow, so the CPU puts the value into a per-core **store buffer** and moves on to the next instruction.\
+  While `y = 1` is still sitting in the store buffer, `r1 = x` reads 0 from memory first.\
+  If the other thread does the same thing, you get `(0, 0)`.
+
+![Each core puts its 1 only into its store buffer, then reads the other variable's 0 from memory, so both r1 and r2 end up 0](/images/posts/multithreading-pitfalls/store-buffer-en.webp)
+
+Both cores have put their 1 only into their store buffer, and each reads the other's variable while memory still holds 0.
+
+### [2 - 3]. Fix: Memory Barriers
+
+A **memory barrier (fence)** is an instruction that says "don't reorder across this line."\
+When the CPU hits a barrier, it drains the store buffer (commits it to memory) before running the next instruction.
+
+```csharp
+private static void Thread1()
+{
+    WaitBoth();
+    y = 1;
+    Thread.MemoryBarrier();   // the Store above must finish before the Load below
+    r1 = x;
+}
+// put Thread.MemoryBarrier() in the same place in Thread2
+```
+
+Here are the ways C# guarantees ordering:
+
+| Method | What it prevents |
+| ------ | ---------------- |
+| `Thread.MemoryBarrier()` | All read/write reordering across it (full fence) |
+| `lock`, `Interlocked.*` | They include a memory barrier internally |
+| `volatile`, `Volatile.Read/Write` | Later instructions can't move before a read; earlier instructions can't move after a write |
+
+### [2 - 4]. It Depends on the CPU
+
+How much reordering happens depends on the CPU architecture.
+
+- **x86/x64 (most PCs and servers)**: Fairly strict.\
+  Only "write then read" can be reordered, as in this example.
+- **ARM (mobile, Apple Silicon)**: Reorders much more freely.\
+  Code that works fine on a PC can break only on a mobile client.
+
+## 3. Race Condition
+
+### [3 - 1]. Example: The Problem When Multiple Threads Access One Value
+
+**When it happens:** Multiple threads modify one value at the same time
+
+```csharp
+internal class Program
+{
+    private static int _count = 0;
+
+    private static void Increase()
+    {
+        for (int i = 0; i < 100000; i++)
+            _count++;
+    }
+
+    private static void Main()
+    {
+        Task t1 = Task.Run(Increase);
+        Task t2 = Task.Run(Increase);
+        Task.WaitAll(t1, t2);
+
+        Console.WriteLine($"_count = {_count}");   // expected: 200000
+    }
+}
+```
+
+Two threads each add 1 a hundred thousand times, so the result should be 200000.\
+But every run prints a value smaller than 200000, and the value is different each time.
+
+### [3 - 2]. Cause
+
+The `_count++` we see is really split into three CPU operations.
+
+1. Read the value of `_count` from memory
+2. Add 1 to the value read
+3. Write the result back to memory
+
+When the two threads' steps interleave, one thread overwrites the value the other wrote, and one increment is lost.
+
+![Thread1 and Thread2 both read 0 and each write 1, so _count ends up 1 even though ++ ran twice](/images/posts/multithreading-pitfalls/race-condition-en.webp)
+
+### [3 - 3]. Fix: Atomic Operations
+
+What makes these three operations into one atomic operation is `Interlocked` or `lock`.\
+**Atomicity** means an operation happens all at once, so no other thread can interrupt it.
+
+A bank transfer is the classic example that needs atomicity.\
+Taking money out of account A and adding it to account B must happen atomically.\
+Either both operations happen, or neither does (**All-or-Nothing**).\
+If money leaves account A but never reaches account B, the money disappears.
+
+**Interlocked**: performs a single operation, such as an addition, atomically.
+
+```csharp
+for (int i = 0; i < 100000; i++)
+    Interlocked.Increment(ref _count);   // read, add, and write in one step
+```
+
+With this change, the result is always 200000.
+
+![Thread2 waits until Thread1 finishes read, add, and write atomically, then runs, so _count ends up 2](/images/posts/multithreading-pitfalls/race-condition-atomic-en.webp)
+
+**lock**: groups several lines of operations into one, like a transfer.\
+Only one thread at a time can run the code inside a `lock`.
+
+```csharp
+private static readonly object _lock = new object();
+private static int _accountA = 1000;
+private static int _accountB = 0;
+
+private static void Transfer(int amount)
+{
+    lock (_lock)
+    {
+        _accountA -= amount;   // take it out of account A
+        _accountB += amount;   // add it to account B
+    }
+}
+```
+
+Only one thread runs those two lines at a time, so no other transfer can cut in halfway.
+
+## 4. Caches and Memory Visibility
+
+### [4 - 1]. The Memory Hierarchy
+
+The CPU is far faster than main memory (RAM).\
+To keep the CPU from sitting idle while it waits for RAM, small and fast **caches** sit close to the cores in several levels.
+
+| Level | Location | Access time (approx.) |
+| ----- | -------- | --------------------- |
+| Register | Inside the core | Immediate |
+| L1 cache | Per core | ~1 ns |
+| L2 cache | Per core | ~3–5 ns |
+| L3 cache | Shared by all cores | ~10–20 ns |
+| RAM | Main memory | ~60–100 ns |
+
+Caches are small, so they have to hold **data that is likely to be used next.**\
+The rules for picking it are called locality.
+
+### [4 - 2]. Temporal Locality
+
+**Data used recently is likely to be used again soon.**\
+Frequently used values, like a loop counter `i` or the player HP you just read, stay in the cache.
+
+### [4 - 3]. Spatial Locality
+
+**Data near what you just used is likely to be used soon.**\
+So the CPU doesn't fetch a single value; it fetches a **cache line (64 bytes on most CPUs)**, the unit in which the cache and memory exchange data.
+
+Filling a 2D array in two different orders shows the difference right away.
+
+```csharp
+int[,] arr = new int[10000, 10000];
+
+// ① row-major: access in the order it is laid out in memory
+for (int i = 0; i < 10000; i++)
+    for (int j = 0; j < 10000; j++)
+        arr[i, j] = 1;
+
+// ② column-major: each access jumps 40,000 bytes ahead
+for (int i = 0; i < 10000; i++)
+    for (int j = 0; j < 10000; j++)
+        arr[j, i] = 1;
+```
+
+Even though it's the same work, ① is faster than ②.\
+① keeps using values from a cache line it already fetched, while ② has to fetch a new cache line every time.
+
+### [4 - 4]. The Multithreading Problem: Memory Visibility
+
+Caches make things faster, but with multiple threads, **a value one core writes may not be visible to another core right away.**\
+This is called the **memory visibility** problem.
+
+In the end, the three problems in sections 1, 2, and 4 are one problem: **"When, and in what order, does a value written by another thread become visible?"**\
+The fixes are `volatile`, memory barriers, and `lock` and `Interlocked`, which include them.

@@ -28,7 +28,7 @@
 
 ## 1. 블로그 글
 
-- [ ] 새 글 (`content/posts/<slug>.mdx`, `category` 필수(`client/unity`·`client/unreal`·`server/db`·`server/network`·`daily`), 고칠 때마다 `history`에 한 줄, 태그는 영문 slug, 새 태그는 `content/tags.json`에 한글 이름)
+- [ ] 새 글 (`content/posts/<slug>.mdx`, `category` 필수(`client/unity`·`client/unreal`·`server/db`·`server/network`·`server/multithread`·`daily`), 고칠 때마다 `history`에 한 줄, 태그는 영문 slug, 새 태그는 `content/tags.json`에 한글 이름)
 - [ ] (선택) 영어판 `content/posts/en/<slug>.mdx` — title·summary와 (선택) 영어 history만 frontmatter
 - 사진은 WebP 가로 1600px, 영상은 Supabase에 올리고 `<Video>` (가이드 2·3장)
 
