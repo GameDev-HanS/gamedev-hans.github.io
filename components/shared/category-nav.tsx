@@ -1,13 +1,15 @@
 import Link from "next/link"
 import { ChevronDownIcon } from "lucide-react"
 
-import { UI } from "@/lib/i18n"
+import { UI, localePath, type Locale } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 type CategoryCount = { slug: string; label: string; count: number }
 export type CategoryTreeItem = CategoryCount & { children: CategoryCount[] }
 
-const categoryHref = (path: string[]) => (path.length === 0 ? "/blog" : `/blog/category/${path.join("/")}`)
+// locale "en"이면 /en/blog, /en/blog/category/... 로 연결 (영어판도 같은 구성)
+const categoryHref = (path: string[], locale: Locale) =>
+  localePath(locale, path.length === 0 ? "/blog" : `/blog/category/${path.join("/")}`)
 
 // 블로그 분류 트리: 전체 → 상위 분류 → 하위 분류. current는 지금 보고 있는 분류 경로([]면 전체)이고,
 // 그 항목은 포인트 색 글자·왼쪽 선으로 강조합니다. 글이 없는 분류도 구조가 보이도록 0으로 표시합니다.
@@ -16,12 +18,14 @@ export function CategoryNav({
   tree,
   total,
   current,
+  locale = "ko",
 }: {
   tree: CategoryTreeItem[]
   total: number
   current: string[]
+  locale?: Locale
 }) {
-  const t = UI.ko
+  const t = UI[locale]
   const currentKey = current.join("/")
   const currentLabel = (() => {
     const top = tree.find((item) => item.slug === current[0])
@@ -34,7 +38,7 @@ export function CategoryNav({
     const active = path.join("/") === currentKey
     return (
       <Link
-        href={categoryHref(path)}
+        href={categoryHref(path, locale)}
         aria-current={active ? "page" : undefined}
         className={cn(
           "flex items-center justify-between gap-2 border-l-2 py-1.5 pr-2 transition-colors",

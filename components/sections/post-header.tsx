@@ -28,21 +28,21 @@ export function PostHeader({
   const other = OTHER_LANGUAGE[locale]
   return (
     <header className="flex flex-col gap-4 border-b pb-8">
-      {/* 분류 › 작성일 (수정일). 한국어 글의 분류는 누르면 분류별 글 목록(/blog/category/...)으로 */}
+      {/* 분류 › 작성일 (수정일). 분류는 누르면 그 언어의 분류별 글 목록(/blog/category/..., /en/blog/category/...)으로 */}
       <p className="flex flex-wrap items-center gap-x-2 font-mono text-xs text-muted-foreground">
-        {locale === "ko" ? (
-          <Link href={`/blog/category/${post.category.path.join("/")}`} className="link-hover font-sans text-primary">
-            {post.category.labels.join(" › ")}
-          </Link>
-        ) : (
-          <span className="font-sans text-primary">{post.category.labels.join(" › ")}</span>
-        )}
+        <Link
+          href={localePath(locale, `/blog/category/${post.category.path.join("/")}`)}
+          className="link-hover font-sans text-primary"
+        >
+          {post.category.labels.join(" › ")}
+        </Link>
         <span aria-hidden>·</span>
         <time dateTime={post.date}>{post.date}</time>
         {post.updated && <span>({UI[locale].updated(post.updated)})</span>}
       </p>
       <h1 className="font-heading text-2xl font-bold tracking-tight sm:text-4xl">{post.title}</h1>
-      <p className="text-sm text-muted-foreground">{post.summary}</p>
+      {/* summary의 줄바꿈을 그대로 보여 줌 (목록 카드에서는 한 줄로 이어짐) */}
+      <p className="text-sm whitespace-pre-line text-muted-foreground">{post.summary}</p>
       {/* 태그 칩: 한국어 글은 누르면 태그별 글 목록(/blog/tags/<slug>)으로 */}
       <TagList tags={post.tags} linked={locale === "ko"} locale={locale} />
       {hasOtherLanguage && (

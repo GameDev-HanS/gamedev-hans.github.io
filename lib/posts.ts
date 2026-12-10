@@ -207,14 +207,24 @@ function resolveCategory(value: string, locale: "ko" | "en" = "ko"): PostCategor
   return child ? { path: [top.slug, child.slug], labels: [pick(top), pick(child)] } : null
 }
 
-/** 분류 트리에 글 수를 붙여 돌려줍니다 (상위 분류의 수 = 그 아래 모든 글) */
-export function getCategoryTree(): (CategoryNode & { count: number; children: (z.infer<typeof categoryNode> & { count: number })[] })[] {
-  const posts = getAllPosts()
+/** 언어별 글 목록 (영어는 번역본이 있는 글만) */
+const postsOf = (locale: "ko" | "en"): Post[] => (locale === "en" ? getAllEnglishPosts() : getAllPosts())
+
+/**
+ * 분류 트리에 글 수를 붙여 돌려줍니다 (상위 분류의 수 = 그 아래 모든 글).
+ * locale "en"이면 label을 영어 이름(labelEn)으로 바꾸고, 글 수도 번역본이 있는 글로 셉니다.
+ */
+export function getCategoryTree(
+  locale: "ko" | "en" = "ko"
+): (CategoryNode & { count: number; children: (z.infer<typeof categoryNode> & { count: number })[] })[] {
+  const posts = postsOf(locale)
   const countOf = (path: string[]) => posts.filter((post) => inCategory(post, path)).length
+  const named = <T extends z.infer<typeof categoryNode>>(node: T): T =>
+    locale === "en" ? { ...node, label: node.labelEn } : node
   return getCategories().map((top) => ({
-    ...top,
+    ...named(top),
     count: countOf([top.slug]),
-    children: (top.children ?? []).map((child) => ({ ...child, count: countOf([top.slug, child.slug]) })),
+    children: (top.children ?? []).map((child) => ({ ...named(child), count: countOf([top.slug, child.slug]) })),
   }))
 }
 
@@ -223,15 +233,15 @@ function inCategory(post: Post, path: string[]): boolean {
   return path.every((slug, i) => post.category.path[i] === slug)
 }
 
-/** 분류 경로의 글을 최신순으로 (getAllPosts()와 같은 순서) */
-export function getPostsByCategory(path: string[]): Post[] {
-  return getAllPosts().filter((post) => inCategory(post, path))
+/** 분류 경로의 글을 최신순으로 (getAllPosts()와 같은 순서). locale "en"이면 번역본이 있는 글만 */
+export function getPostsByCategory(path: string[], locale: "ko" | "en" = "ko"): Post[] {
+  return postsOf(locale).filter((post) => inCategory(post, path))
 }
 
-/** 분류 경로 → 표시 이름. 없는 경로면 null */
-export function findCategory(path: string[]): PostCategory | null {
+/** 분류 경로 → 표시 이름(locale "en"이면 영어 이름). 없는 경로면 null */
+export function findCategory(path: string[], locale: "ko" | "en" = "ko"): PostCategory | null {
   if (path.length === 0 || path.length > 2) return null
-  return resolveCategory(path.join("/"))
+  return resolveCategory(path.join("/"), locale)
 }
 
 /** 모든 분류 경로 (글 0개 분류 포함, 정적 페이지 생성용) */
@@ -432,9 +442,9 @@ export type SearchIndexEntry = {
   tags: string[]
 }
 
-/** 모든 한국어 글의 검색 인덱스 (getAllPosts()와 같은 순서) */
-export function getSearchIndex(): SearchIndexEntry[] {
-  return getAllPosts().map((post) => {
+/** 검색 인덱스 (최신순). locale "en"이면 영어판 글(제목·요약·본문·분류 모두 영어)로 만듭니다 */
+export function getSearchIndex(locale: "ko" | "en" = "ko"): SearchIndexEntry[] {
+  return postsOf(locale).map((post) => {
     const tags = post.tags.flatMap((tag) => [tag.label, tag.slug]).map((value) => value.normalize("NFC").toLowerCase())
     return {
       slug: post.slug,

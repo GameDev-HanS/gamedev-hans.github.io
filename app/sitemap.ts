@@ -42,12 +42,20 @@ export default function sitemap(): MetadataRoute.Sitemap {
     url: `${siteUrl}/blog/tags/${tag.slug}`,
     lastModified: new Date(`${getPostsByTag(tag.slug)[0].date}T00:00:00Z`),
   }))
-  // 분류별 글 목록 (글이 있는 분류만, 수정일 = 그 분류 글 중 가장 최근 작성일, v1.2.0)
+  // 분류별 글 목록 (글이 있는 분류만, 수정일 = 그 분류 글 중 가장 최근 작성일, v1.2.0).
+  // 그 분류에 번역본이 있는 글이 있으면 영어 분류 페이지도 넣고 서로 연결
   const categories = getAllCategoryPaths().flatMap((path) => {
     const latest = getPostsByCategory(path)[0]
-    return latest
-      ? [{ url: `${siteUrl}/blog/category/${path.join("/")}`, lastModified: new Date(`${latest.date}T00:00:00Z`) }]
-      : []
+    if (!latest) return []
+    const href = `/blog/category/${path.join("/")}`
+    const ko = { url: abs(href), lastModified: new Date(`${latest.date}T00:00:00Z`) }
+    const latestEn = getPostsByCategory(path, "en")[0]
+    if (!latestEn) return [ko]
+    const alternates = languages(href)
+    return [
+      { ...ko, alternates },
+      { url: abs(localePath("en", href)), lastModified: new Date(`${latestEn.date}T00:00:00Z`), alternates },
+    ]
   })
   // 연도별 플레이 게임 페이지 (/games는 전체 보기라 메뉴 경로로 이미 포함). 영어판도 함께 넣고 서로 연결 (v1.1.2)
   // 수정일 = 그해 게임의 가장 늦은 시작일·끝낸 날, 날짜가 없으면 생략

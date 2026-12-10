@@ -82,6 +82,7 @@ thumbnail: /images/posts/game-loop-basics/cover.webp
 | `client/unreal` | 클라이언트 › Unreal |
 | `server/db` | 서버 › DB |
 | `server/network` | 서버 › Network |
+| `server/multithread` | 서버 › 멀티 스레드 |
 | `daily` | 취미/일상 |
 
 `client`·`server`처럼 상위만 적어도 됩니다. 새 분류는 `categories.json`에 `slug`(영문)·`label`(한글)·`labelEn`(영어판 이름)을 추가합니다.
@@ -338,6 +339,7 @@ Body text in English...
 - `history`는 영어로 쓴 수정 이력입니다. 적으면 영어 페이지에 히스토리와 "Updated 날짜"가 보이고, 적지 않으면 영어 페이지에서는 숨깁니다 (한국어 설명이 섞이지 않게). 형식은 한국어 글의 `history`와 같고, 한국어 글을 고쳐 번역도 고쳤다면 양쪽에 한 줄씩 추가합니다.
 - 본문은 한국어 글과 같은 순서로 옮깁니다. 코드 블록은 코드는 그대로 두고 **주석만** 번역합니다. `<Video title>`도 영어로 적습니다.
 - 같은 이름의 한국어 원문이 없으면 빌드 실패입니다.
+- 영어 블로그(`/en/blog`)도 한국어와 같은 구성(왼쪽 분류 트리 + 검색바 + 글 카드)입니다. 분류 이름은 `categories.json`의 `labelEn`이고, 분류별 목록은 `/en/blog/category/<분류>`, 검색은 번역본의 영어 제목·본문에서 찾습니다.
 - 번역본이 있는 글은 `/blog` 카드에 **EN** 표시가 붙고, 글 상단에 "Read in English" 링크가 생깁니다. 영어판에는 태그별 글 목록이 없어 태그 칩은 영문 slug로 표시만 됩니다.
 
 ### 영어 소개

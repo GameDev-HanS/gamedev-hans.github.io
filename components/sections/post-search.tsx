@@ -6,7 +6,7 @@ import { SearchIcon, XIcon } from "lucide-react"
 import { Reveal } from "@/components/shared/motion/reveal"
 import { Input } from "@/components/ui/input"
 import { STAGGER } from "@/lib/motion"
-import { UI } from "@/lib/i18n"
+import { UI, type Locale } from "@/lib/i18n"
 import type { SearchIndexEntry } from "@/lib/posts"
 
 /** 목록의 글 하나. card는 서버에서 그린 PostCard (썸네일 basePath가 서버에서만 정확해서 클라이언트는 거르기만 함) */
@@ -33,8 +33,16 @@ function matches(entry: SearchIndexEntry, terms: string[]): boolean {
 // 검색할 본문은 페이지에 넣지 않고, 검색창에 처음 포커스하거나 입력할 때 indexUrl(/blog/search-index.json)을
 // 한 번만 불러옵니다 (v1.2.1). 불러오는 동안·실패하면 안내 문구를 보여 주고 목록은 그대로 둡니다.
 // 검색어가 없으면 모든 글을 그대로 보여 주고, Esc나 지우기 버튼으로 검색어를 비웁니다.
-export function PostSearch({ items, indexUrl }: { items: SearchItem[]; indexUrl: string }) {
-  const t = UI.ko
+export function PostSearch({
+  items,
+  indexUrl,
+  locale = "ko",
+}: {
+  items: SearchItem[]
+  indexUrl: string
+  locale?: Locale
+}) {
+  const t = UI[locale]
   const [query, setQuery] = useState("")
   const [index, setIndex] = useState<IndexState>({ status: "idle" })
   const requested = useRef(false)

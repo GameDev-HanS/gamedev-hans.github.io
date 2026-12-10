@@ -22,10 +22,13 @@ export async function generateMetadata({ params }: PageProps<"/blog/category/[..
   const { path } = await params
   const category = findCategory(path)
   if (!category) return {}
+  const href = `/blog/category/${category.path.join("/")}`
   return pageMetadata({
     title: title(category.labels),
     description: describe(category.labels, getPostsByCategory(category.path).length),
-    path: `/blog/category/${category.path.join("/")}`,
+    path: href,
+    // 영어판 분류 페이지(/en/blog/category/...)와 서로 연결
+    languages: { ko: href, en: `/en${href}` },
   })
 }
 
