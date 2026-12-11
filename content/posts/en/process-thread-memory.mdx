@@ -1,0 +1,83 @@
+---
+title: "Memory Layout of Processes and Threads"
+summary: |-
+  Written with the help of AI
+  Topic and concepts, structure, review and revisions : human
+history:
+  - { date: 2026-12-11, note: First published }
+---
+
+## Overview
+
+A process's memory is divided into the Code, Data, Heap and Stack areas.\
+Threads in the same process share the Code, Data and Heap areas.\
+Each thread has its own Stack and TLS (Thread Local Storage).\
+Because of this, a context switch between threads is cheaper than one between processes.
+
+| Area | Holds | Between threads |
+| --- | --- | --- |
+| Code | The program code to run | Shared |
+| Data | Global and static variables | Shared |
+| Heap | Memory allocated at run time | Shared |
+| Stack | Local variables, parameters, call info | One per thread |
+| TLS | Thread-only storage | One per thread |
+
+## 1. Memory Layout of a Process
+
+![Memory layout of a process](/images/posts/process-thread-memory/process-memory-en.webp)
+
+### [1 - 1]. Code Area
+
+The area that holds the program code to run.
+
+### [1 - 2]. Data Area
+
+The area that stores global variables and `static` variables.
+
+### [1 - 3]. Heap Area
+
+The area that stores memory allocated while the program runs.\
+Objects created with `new` go here.
+
+### [1 - 4]. Stack Area
+
+The area that stores local variables, parameters and function call info.
+
+## 2. Memory Layout of Threads
+
+![Memory layout of threads](/images/posts/process-thread-memory/thread-memory-en.webp)
+
+### [2 - 1]. Shared by Threads: Code, Data, Heap
+
+Threads in the same process use the Code, Data and Heap areas together.\
+So an object one thread creates on the Heap is visible to other threads too.
+
+### [2 - 2]. One per Thread: Stack
+
+Each thread has its own Stack.\
+Each thread calls its own functions, so it needs its own local variables and call info.
+
+### [2 - 3]. TLS (Thread Local Storage)
+
+TLS is storage that each thread has for itself.\
+It can be reached from anywhere like a global variable, but each thread keeps its own value.
+
+## 3. Context Switching
+
+### [3 - 1]. Switching Processes vs Switching Threads
+
+When the CPU changes the task it is running to another one, it is called a context switch.\
+A switch between processes changes the whole memory space to the other process.\
+Threads of the same process share Code, Data and Heap.\
+So a switch between threads changes less, and is cheaper than a switch between processes.
+
+### [3 - 2]. Modern OSes and Memory
+
+Modern OSes run many I/O-bound tasks.\
+So the OS keeps as many processes in memory as it can.\
+During I/O-bound work, a process goes into the Sleep (waiting) state.\
+A sleeping process is no longer picked by the CPU scheduler.\
+So the OS keeps as many Runnable processes in memory as it can, ready for CPU-bound work.\
+This is to raise CPU Utilization.
+
+![Runnable processes and CPU usage](/images/posts/process-thread-memory/runnable-vs-sleep-en.webp)

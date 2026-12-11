@@ -1,0 +1,149 @@
+---
+title: "TCP vs UDP"
+summary: |-
+  Written with the help of AI
+  Topic and concepts, structure, review and revisions : human
+history:
+  - { date: 2026-12-11, note: First published }
+---
+
+## Overview
+
+TCP and UDP are both transport layer protocols.\
+TCP is connection-oriented: it connects with a 3-way handshake.\
+It keeps order, retransmits, and does flow control and congestion control.\
+UDP sends right away with no connection, and does none of this.\
+TCP has no data boundaries, so you have to handle framing when you write the code.
+
+| | TCP | UDP |
+| --- | --- | --- |
+| Connection | Connection-oriented (3-way handshake) | Connectionless |
+| Server socket | Accepts connections on a listen socket | Sends and receives with no listen socket |
+| Ordering | Yes | No |
+| Retransmission | Yes | No |
+| Flow control | Yes | No |
+| Congestion control | Yes | No |
+| Data boundaries | None (stream) | Kept (datagram) |
+| Framing | Must be done by you | Arrives in the unit it was sent |
+| Speed | Relatively slow | Fast |
+
+## 1. Network Layers
+
+![OSI 7 layers and TCP/IP 4 layers](/images/posts/tcp-vs-udp/osi-tcpip-step-en.webp)
+
+### [1 - 1]. OSI 7 Layers
+
+The OSI model splits network communication into seven layers.
+
+| Layer | Role | Examples |
+| --- | --- | --- |
+| 7. Application | Services used by user programs | HTTP, FTP, DNS |
+| 6. Presentation | Data format conversion, encryption, compression | |
+| 5. Session | Manages the connection (session) between both sides | |
+| 4. Transport | Delivers data between processes, port numbers | TCP, UDP |
+| 3. Network | Picks the route to the destination, IP addresses | IP |
+| 2. Data Link | Delivery within the same network, MAC addresses | Ethernet |
+| 1. Physical | Sends bits as electrical signals | Cables |
+
+### [1 - 2]. TCP/IP 4 Layers
+
+The TCP/IP model is the one the real internet uses.\
+It merges OSI layers 5–7 into one Application layer.\
+Layers 1–2 become one Network Access layer.\
+TCP and UDP both sit in the Transport layer.
+
+| TCP/IP 4 layers | OSI 7 layers |
+| --- | --- |
+| Application | 7. Application, 6. Presentation, 5. Session |
+| Transport | 4. Transport |
+| Internet | 3. Network |
+| Network Access | 2. Data Link, 1. Physical |
+
+## 2. Connection: Connection-oriented vs Connectionless
+
+### [2 - 1]. TCP: Listen Socket and 3-way Handshake
+
+TCP is connection-oriented.\
+The server keeps a listen socket and waits for connection requests from clients.\
+When a client asks to connect, the two sides go through a 3-way handshake.
+
+![TCP 3-way handshake](/images/posts/tcp-vs-udp/handshake-en.webp)
+
+1. The client sends a connection request (`SYN`) to the server.
+2. The server acknowledges it and sends its own connection request (`SYN + ACK`).
+3. The client sends an acknowledgement (`ACK`).
+
+Once connected, the server gets a socket from `Accept` and exchanges data through it.
+
+```csharp
+Socket listenSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+listenSocket.Bind(endPoint);
+listenSocket.Listen(backlog);
+
+Socket clientSocket = listenSocket.Accept();
+int received = clientSocket.Receive(buffer);
+```
+
+### [2 - 2]. UDP: Send Right Away with No Connection
+
+UDP is connectionless.\
+With no listen socket and no handshake, it sends straight to a chosen address.\
+The receiver gets the sender's address along with the data.
+
+```csharp
+Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+socket.Bind(endPoint);
+
+EndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+int received = socket.ReceiveFrom(buffer, ref remote);
+socket.SendTo(buffer, received, SocketFlags.None, remote);
+```
+
+## 3. Reliability, Flow Control and Congestion Control
+
+### [3 - 1]. TCP: Ordering and Retransmission
+
+TCP guarantees that data arrives in the order it was sent.\
+Data lost on the way is sent again.
+
+### [3 - 2]. TCP: Flow Control
+
+Flow control keeps the sender from sending more than the receiver can handle.\
+The receiver tells how much more it can take, and the sender sends only that much.
+
+### [3 - 3]. TCP: Congestion Control
+
+Congestion control sends less when the network is congested.\
+When data is lost, TCP treats the network as congested and lowers the amount it sends.\
+This keeps the network from getting more jammed.
+
+### [3 - 4]. UDP: None of This
+
+UDP does not keep order, and it does not resend lost data.\
+It does no flow control or congestion control either.\
+Because it skips this work, it is faster than TCP.
+
+## 4. Data Boundaries: Stream vs Datagram
+
+![Data boundaries: stream vs datagram](/images/posts/tcp-vs-udp/stream-datagram-en.webp)
+
+### [4 - 1]. TCP: A Stream with No Boundaries
+
+TCP treats data as a flow of bytes with no boundaries (a stream).\
+So even if my packet is 10MB, the 10MB may not go in one piece.\
+The receiver ends up calling `Receive` several times to get it in parts.\
+The other way around, several small packets sent separately can arrive stuck together.
+
+### [4 - 2]. UDP: Datagrams with Boundaries
+
+UDP sends data in datagram units.\
+Each unit sent with `SendTo` arrives as one unit per `ReceiveFrom`.
+
+### [4 - 3]. What to Consider When Coding TCP: Framing
+
+In TCP, one `Receive` is not guaranteed to be one packet.\
+So you collect the received data and cut out one packet at a time by a rule you set.\
+This is called framing.\
+A common way is a delimiter (such as `\r\n`) at the end, or the size at the front.\
+This is why Send / Recv buffers keep indexes.\
+It is also why C# uses `ArraySegment`, a structure that marks a range of an existing array.

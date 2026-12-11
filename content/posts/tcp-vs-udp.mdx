@@ -1,0 +1,152 @@
+---
+title: "TCP vs UDP"
+date: 2026-12-11
+time: "15:00"
+summary: |-
+  AI를 활용하여 작성한 글
+  주제·개념 제시, 글 구성, 검토 및 수정 : 인간
+tags: [network, socket, game-server]
+category: server/network
+history:
+  - { date: 2026-12-11, note: 첫 작성 }
+---
+
+## 전체 개요
+
+TCP와 UDP는 둘 다 전송 계층의 프로토콜입니다.\
+TCP는 연결 지향형이라 3-way handshake로 연결을 맺습니다.\
+그리고 순서 보장, 재전송, 흐름 제어, 혼잡 제어를 합니다.\
+UDP는 연결 없이 바로 보내고, 이런 처리를 하지 않습니다.\
+TCP는 데이터 경계가 없어서 코딩할 때 프레이밍을 고려해야 합니다.
+
+| 구분 | TCP | UDP |
+| --- | --- | --- |
+| 연결 | 연결 지향 (3-way handshake) | 비연결 |
+| 서버 소켓 | 리슨 소켓으로 연결을 받음 | 리슨 소켓 없이 바로 주고받음 |
+| 순서 보장 | O | X |
+| 재전송 | O | X |
+| 흐름 제어 | O | X |
+| 혼잡 제어 | O | X |
+| 데이터 경계 | 없음 (스트림) | 있음 (데이터그램) |
+| 프레이밍 | 직접 해야 함 | 보낸 단위 그대로 도착 |
+| 속도 | 상대적으로 느림 | 빠름 |
+
+## 1. 네트워크 계층
+
+![OSI 7계층과 TCP/IP 4계층](/images/posts/tcp-vs-udp/osi-tcpip-step.webp)
+
+### [1 - 1]. OSI 7계층
+
+OSI 7계층은 네트워크 통신 과정을 일곱 단계로 나눈 모델입니다.
+
+| 계층 | 역할 | 예 |
+| --- | --- | --- |
+| 7. 응용 | 사용자 프로그램이 쓰는 서비스 | HTTP, FTP, DNS |
+| 6. 표현 | 데이터 형식 변환, 암호화, 압축 | |
+| 5. 세션 | 통신하는 양쪽의 연결(세션) 관리 | |
+| 4. 전송 | 프로세스 간 데이터 전달, 포트 번호 | TCP, UDP |
+| 3. 네트워크 | 목적지까지 경로 선택, IP 주소 | IP |
+| 2. 데이터 링크 | 같은 네트워크 안에서 전달, MAC 주소 | Ethernet |
+| 1. 물리 | 전기 신호로 비트 전송 | 케이블 |
+
+### [1 - 2]. TCP/IP 4계층
+
+TCP/IP 4계층은 실제 인터넷에서 쓰는 모델입니다.\
+OSI의 5, 6, 7계층을 응용 계층 하나로, 1, 2계층을 네트워크 접근 계층 하나로 묶습니다.\
+TCP와 UDP는 둘 다 전송 계층에 있습니다.
+
+| TCP/IP 4계층 | OSI 7계층 |
+| --- | --- |
+| 응용 | 7. 응용, 6. 표현, 5. 세션 |
+| 전송 | 4. 전송 |
+| 인터넷 | 3. 네트워크 |
+| 네트워크 접근 | 2. 데이터 링크, 1. 물리 |
+
+## 2. 연결 방식: 연결 지향 vs 비연결
+
+### [2 - 1]. TCP: 리슨 소켓과 3-way handshake
+
+TCP는 연결 지향형입니다.\
+서버는 리슨 소켓을 두고 클라이언트의 연결 요청을 기다립니다.\
+클라이언트가 연결을 요청하면 3-way handshake를 진행합니다.
+
+![TCP 3-way handshake](/images/posts/tcp-vs-udp/handshake.webp)
+
+1. 클라이언트가 서버에 연결 요청(`SYN`)을 보냅니다.
+2. 서버가 요청 확인과 함께 연결 요청(`SYN + ACK`)을 보냅니다.
+3. 클라이언트가 요청 확인(`ACK`)을 보냅니다.
+
+연결이 끝나면 서버는 `Accept`로 연결된 소켓을 얻고, 이 소켓으로 데이터를 주고받습니다.
+
+```csharp
+Socket listenSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+listenSocket.Bind(endPoint);
+listenSocket.Listen(backlog);
+
+Socket clientSocket = listenSocket.Accept();
+int received = clientSocket.Receive(buffer);
+```
+
+### [2 - 2]. UDP: 연결 없이 바로 전송
+
+UDP는 비연결형입니다.\
+리슨 소켓과 handshake 없이, 상대 주소를 정해서 바로 보냅니다.\
+받는 쪽은 받은 데이터와 함께 보낸 쪽의 주소를 얻습니다.
+
+```csharp
+Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+socket.Bind(endPoint);
+
+EndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+int received = socket.ReceiveFrom(buffer, ref remote);
+socket.SendTo(buffer, received, SocketFlags.None, remote);
+```
+
+## 3. 신뢰성과 흐름·혼잡 제어
+
+### [3 - 1]. TCP: 순서 보장과 재전송
+
+TCP는 보낸 순서대로 데이터가 도착하도록 보장합니다.\
+중간에 잃어버린 데이터는 다시 보냅니다.
+
+### [3 - 2]. TCP: 흐름 제어
+
+흐름 제어는 받는 쪽이 처리할 수 있는 양보다 많이 보내지 않도록 보내는 양을 조절하는 것입니다.\
+받는 쪽은 자신이 더 받을 수 있는 양을 알려 주고, 보내는 쪽은 그만큼만 보냅니다.
+
+### [3 - 3]. TCP: 혼잡 제어
+
+혼잡 제어는 네트워크가 혼잡할 때 보내는 양을 줄이는 것입니다.\
+데이터 손실이 생기면 네트워크가 혼잡하다고 보고 보내는 양을 줄입니다.\
+그래서 네트워크가 더 막히지 않도록 합니다.
+
+### [3 - 4]. UDP: 이런 처리를 하지 않는다
+
+UDP는 순서를 보장하지 않고, 잃어버린 데이터를 다시 보내지도 않습니다.\
+흐름 제어와 혼잡 제어도 하지 않습니다.\
+대신 이런 처리를 하지 않으므로 TCP보다 빠릅니다.
+
+## 4. 데이터 경계: 스트림 vs 데이터그램
+
+![데이터 경계: 스트림과 데이터그램](/images/posts/tcp-vs-udp/stream-datagram.webp)
+
+### [4 - 1]. TCP: 경계가 없는 스트림
+
+TCP는 데이터를 경계가 없는 바이트의 흐름(스트림)으로 다룹니다.\
+그래서 내 패킷이 10MB여도, 10MB가 한 번에 가지 못할 수 있습니다.\
+받는 쪽에서는 `Receive`를 여러 번 해서 나눠 받게 됩니다.\
+반대로 따로 보낸 작은 패킷 여러 개가 붙어서 한 번에 도착할 수도 있습니다.
+
+### [4 - 2]. UDP: 경계가 있는 데이터그램
+
+UDP는 데이터를 데이터그램 단위로 보냅니다.\
+`SendTo`로 보낸 단위 그대로 `ReceiveFrom` 한 번에 하나씩 도착합니다.
+
+### [4 - 3]. TCP로 코딩할 때 고려할 점: 프레이밍
+
+TCP에서는 `Receive` 한 번이 패킷 하나라는 보장이 없습니다.\
+그래서 받은 데이터를 모아 두고, 정해 둔 규칙으로 패킷 하나를 잘라내야 합니다.\
+이것을 프레이밍이라고 합니다.\
+패킷 끝에 구분자(`\r\n` 등)를 붙이거나, 패킷 앞에 크기를 붙이는 방법을 씁니다.\
+Send / Recv 버퍼에서 인덱스를 두는 이유가 이 때문입니다.\
+C#에서 `ArraySegment`처럼 기존 배열의 구간을 나타내는 자료구조를 사용하는 것도 같은 이유입니다.
