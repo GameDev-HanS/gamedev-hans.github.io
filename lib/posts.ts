@@ -52,6 +52,11 @@ function lastUpdate(history: HistoryItem[], date: string): string | undefined {
 const frontmatterSchema = z.object({
   title: z.string(required("title: 게임 루프 이해하기")).trim().min(1, "제목이 비어 있습니다"),
   date: yamlDate("date: 2026-11-09"),
+  // 처음 작성한 시각(선택, "HH:mm"): 같은 날 쓴 글끼리 작성 순서대로 정렬합니다. 수정해도 바꾸지 않습니다
+  time: z
+    .string("따옴표로 감싼 \"HH:mm\" 형식이어야 합니다 (예: time: \"14:30\")")
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "\"HH:mm\" 형식이어야 합니다 (예: time: \"14:30\")")
+    .optional(),
   summary: z.string(required("summary: 한 줄 요약")).trim().min(1, "요약이 비어 있습니다"),
   // 분류: content/categories.json의 "상위" 또는 "상위/하위" (예: client/unity, daily). 실제 존재 여부는 readPost에서 검사
   category: z
@@ -329,13 +334,13 @@ function readPost(file: string): Post {
 }
 
 /**
- * 모든 글을 최신순(날짜 내림차순, 같은 날이면 slug순)으로 돌려줍니다. 글 폴더가 없으면 빈 배열.
+ * 모든 글을 처음 작성한 순서의 최신순(날짜·시각 내림차순, 그래도 같으면 slug순)으로 돌려줍니다. 글 폴더가 없으면 빈 배열.
  * React cache로 한 번의 렌더(페이지·generateMetadata) 안에서는 파일을 한 번만 읽습니다.
  */
 export const getAllPosts = cache((): Post[] =>
   listMdx(POSTS_DIR)
     .map(readPost)
-    .sort((a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug))
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? "").localeCompare(a.time ?? "") || a.slug.localeCompare(b.slug))
 )
 
 // ── 영어판 (v1.1.0) ────────────────────────────────────────────────
