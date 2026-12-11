@@ -74,6 +74,8 @@ Source : part of the example code in [SocketAsyncEventArgs Class - Microsoft Lea
 
 ### [2 - 1]. Applying EAP in the Framework: Accepting
 
+#### [2 - 1 - 1]. EventArgs
+
 The framework doesn't register callbacks on the `Completed` event.\
 Instead, it inherits `SocketAsyncEventArgs` and overrides `OnCompleted`.\
 Rather than binding an outside function, its own subclasses override it inside the class.\
@@ -85,13 +87,35 @@ Which EventArgs class it is decides the function called on completion.
 | `ReceiveEventArgs` | `Session.HandleReceiveCompleted` |
 | `SendEventArgs` | `Session.HandleSendCompleted` |
 
-In the docs example, `StartAccept` loops calling `AcceptAsync`.\
-On `false` it runs `ProcessAccept` and calls again.\
-The completion callback also runs `ProcessAccept` and then calls `StartAccept` again.\
-`ProcessAccept` runs in two places, and the tangled loop and callback hurt readability.
+#### [2 - 1 - 2]. Startup
 
-So I split requesting from handling.\
+`ListenAdapter.Init()` binds, listens, and only requests the first accept with `RegisterAccept`.\
+`AcceptAsync`'s return value tells whether there is a socket to handle right now.
+
+| Return | Socket to handle | Next |
+| --- | --- | --- |
+| `true` | Not yet (pending) | `Init()` returns; on connect, `HandleCompleted` → `AcceptLoop` |
+| `false` | Yes (done at once) | Enters `AcceptLoop` right away and runs `ProcessAccept` |
+
+```csharp
+public override void Init()
+{
+    Socket.Bind(EndPoint);
+    Socket.Listen();
+
+    if (RegisterAccept() == false)
+        AcceptLoop();
+}
+```
+
+#### [2 - 1 - 3]. The Core: do-while (Process → Register)
+
+In my code, requesting and handling are split.\
 `RegisterXxx` requests; only `XxxLoop` handles results and requests again.
+
+`AcceptLoop` follows a **Process, then Register** pattern.\
+But if `RegisterAccept` returns `false`, there is a socket to handle right now.\
+So it doesn't wait and runs `ProcessAccept` again right away.
 
 ```csharp
 // ListenAdapter
@@ -134,6 +158,19 @@ private bool ProcessAccept()
 }
 ```
 
+![RegisterAccept calls AcceptAsync; on false, ProcessAccept handles it at once and requests again; on true, it waits, then comes back to ProcessAccept through AdapterEventArgs.OnCompleted and HandleCompleted](/images/posts/eap-pattern/accept-loop-en.webp)
+
+Receiving and sending follow the same flow under different names.
+
+| Receive | Send | Accept | Role |
+| --- | --- | --- | --- |
+| `RegisterReceive` | `RegisterSend` | `RegisterAccept` | Requests `xxxAsync` once |
+| `ReceiveLoop` | `SendLoop` | `AcceptLoop` | Handle, then request again |
+| `ProcessReceive` | `ProcessSend` | `ProcessAccept` | Handles the result |
+| `HandleReceiveCompleted` | `HandleSendCompleted` | `HandleCompleted` | Completion entry point |
+
+#### [2 - 1 - 4]. OnConnected for the Actual Handling
+
 `OnConnected` raises the `Connected` event with the accepted socket.\
 On the server, `NetworkManager` subscribes to it, builds a `ClientSession` and starts receiving.
 
@@ -156,17 +193,6 @@ private void OnConnected(Socket socket)
     session.Init();
 }
 ```
-
-![RegisterAccept calls AcceptAsync; on false, ProcessAccept handles it at once and requests again; on true, it waits, then comes back to ProcessAccept through AdapterEventArgs.OnCompleted and HandleCompleted](/images/posts/eap-pattern/accept-loop-en.webp)
-
-Receiving and sending follow the same flow under different names.
-
-| Receive | Send | Accept | Role |
-| --- | --- | --- | --- |
-| `RegisterReceive` | `RegisterSend` | `RegisterAccept` | Requests `xxxAsync` once |
-| `ReceiveLoop` | `SendLoop` | `AcceptLoop` | Handle, then request again |
-| `ProcessReceive` | `ProcessSend` | `ProcessAccept` | Handles the result |
-| `HandleReceiveCompleted` | `HandleSendCompleted` | `HandleCompleted` | Completion entry point |
 
 ### [2 - 2]. Structure: Plugin (Core) and Modules
 
