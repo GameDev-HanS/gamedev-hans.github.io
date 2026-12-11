@@ -14,13 +14,12 @@ history:
 ## 전체 개요
 
 C# .NET의 소켓 비동기 함수는 EAP(Event-based Asynchronous Pattern)로 동작합니다.\
-그 중심에 있는 클래스가 `SocketAsyncEventArgs`입니다.\
-제가 만든 네트워크 프레임워크는 이 `SocketAsyncEventArgs`를 상속해서 엔진 구조를 만들었습니다.\
-Core는 `PluginHSServer.NetFrameWork`에 두고, `ModuleCS`가 이를 상속해서 사용합니다.
+그 중심에 있는 클래스가 `SocketAsyncEventArgs`입니다.
 
-간단한 Server - Client Echo 서버를 만들었습니다.\
-NetFrameWork에는 Client와 Server가 함께 쓰는 공용 네트워크 엔진 코드를 두었습니다.\
-이 엔진은 .NET EAP 패턴으로 TCP 통신의 Listen / Send / Recv를 처리합니다.
+이 패턴으로 간단한 Server - Client Echo 서버를 만들었습니다.\
+Client와 Server가 함께 쓰는 공용 네트워크 엔진은 `PluginHSServer.NetFrameWork`에 두고,\
+`ModuleCS`가 이를 상속해서 사용합니다.\
+이 엔진은 TCP 통신의 Listen / Send / Recv를 처리합니다.
 
 | 구분 | C# .NET | 제가 만든 프레임워크 |
 | --- | --- | --- |
@@ -36,9 +35,7 @@ EAP는 이벤트와 대리자를 사용해 클래스의 비동기 동작을 노�
 `MethodNameAsync` 메서드로 작업을 시작하고, `MethodNameCompleted` 이벤트로 완료를 알립니다.
 
 소켓에서는 `SocketAsyncEventArgs`가 이 방식으로 동작합니다.\
-`AcceptAsync`, `ReceiveAsync`, `SendAsync`로 시작하고, 끝나면 `Completed` 이벤트가 발생합니다.\
-공식 문서는 이 클래스가 고성능 네트워크 서버를 위해 설계되었다고 설명합니다.\
-`SocketAsyncEventArgs`는 작업 정보를 담는 객체를 한 번 만들어 두고 계속 재사용합니다.
+`AcceptAsync`, `ReceiveAsync`, `SendAsync`로 시작하고, 끝나면 `Completed` 이벤트가 발생합니다.
 
 ### [1 - 2]. SocketAsyncEventArgs 작업 패턴
 
@@ -79,30 +76,21 @@ if (!willRaiseEvent)
 
 ## 2. 프레임워크 구조 설계
 
-### [2 - 1]. EventArgs 사용
+### [2 - 1]. 프레임워크 내 EAP 패턴 적용: 접속 받기
 
 프레임워크에서는 `Completed` 이벤트에 콜백을 등록하지 않습니다.\
 대신 `SocketAsyncEventArgs`를 상속해 `OnCompleted`를 재정의합니다.\
-EventArgs는 자신을 가진 객체를 기억해 두었다가, 작업이 끝나면 그 객체에 알립니다.
+외부 함수를 바인딩하지 않고, 자체 상속 클래스를 만들어 클래스 내부 재정의로 구현합니다.\
+어떤 EventArgs 클래스인지에 따라 완료 후 불리는 함수가 정해집니다.
 
-```csharp
-internal sealed class AdapterEventArgs(Adapter adapter) : SocketAsyncEventArgs
-{
-    private readonly Adapter _adapter = adapter;
+| EventArgs | 완료 후 호출 |
+| --- | --- |
+| `AdapterEventArgs` | `Adapter.HandleCompleted` |
+| `ReceiveEventArgs` | `Session.HandleReceiveCompleted` |
+| `SendEventArgs` | `Session.HandleSendCompleted` |
 
-    // ------------------------------- //
-
-    protected override void OnCompleted(SocketAsyncEventArgs e) => _adapter.HandleCompleted();
-}
-```
-
-`ReceiveEventArgs`와 `SendEventArgs`도 같은 모양입니다.\
-각각 `Session`의 `HandleReceiveCompleted`, `HandleSendCompleted`를 부릅니다.
-
-`Session`은 만들어질 때 두 EventArgs를 하나씩 만들고, 끊길 때까지 재사용합니다.\
-`SocketAsyncEventArgs` 하나로는 작업을 동시에 두 개 할 수 없어서 받기와 보내기를 나눴습니다.
-
-공식 문서 예제의 `StartAccept`는 루프를 돌며 `AcceptAsync`를 부르고, `false`면 `ProcessAccept`를 한 뒤 다시 부릅니다.\
+공식 문서 예제의 `StartAccept`는 루프를 돌며 `AcceptAsync`를 부릅니다.\
+`false`면 `ProcessAccept`를 한 뒤 다시 부릅니다.\
 완료 콜백도 `ProcessAccept`를 한 뒤 다시 `StartAccept`를 부릅니다.\
 결과를 처리하는 `ProcessAccept`가 두 곳에서 불리고, 루프와 콜백이 서로 얽혀서 가독성이 좋지 않습니다.
 
@@ -143,19 +131,33 @@ private bool ProcessAccept()
     if (SocketArgs.SocketError == SocketError.OperationAborted)
         return false;
 
-    if (SocketArgs.SocketError == SocketError.Success && SocketArgs.AcceptSocket is { } socket)
-        NotifyConnected(socket);
+    if (SocketArgs.SocketError == SocketError.Success && SocketArgs.AcceptSocket is not null)
+        NotifyConnected(SocketArgs.AcceptSocket);
 
     return true;
 }
 ```
 
-![RegisterAccept가 AcceptAsync를 부르고, false면 ProcessAccept로 바로 처리한 뒤 다시 요청하고, true면 완료를 기다렸다가 AdapterEventArgs.OnCompleted와 HandleCompleted를 거쳐 ProcessAccept로 들어오는 접속 받기 흐름](/images/posts/eap-pattern/accept-loop.webp)
+`NotifyConnected`는 접속한 소켓을 Adapter를 만들 때 받은 콜백에 넘깁니다.\
+서버에서는 `NetworkManager`가 이 소켓으로 `ClientSession`을 만들고 받기를 시작합니다.
 
-`RegisterAccept`가 `AcceptAsync`를 부르고, 반환값에 따라 길이 갈립니다.\
-`false`면 이미 끝난 것이므로 `ProcessAccept`로 바로 처리하고, 다시 요청합니다.\
-`true`면 함수를 빠져나가 기다리고, 끝나면 `OnCompleted`를 거쳐 `ProcessAccept`로 들어옵니다.\
-그래서 `AcceptLoop`는 `false`가 나오는 동안 처리와 요청을 반복합니다.
+```csharp
+// Adapter
+protected void NotifyConnected(Socket socket) => _onConnected(socket);
+
+// NetworkManager
+_listenAdapter = new ListenAdapter(endPoint, OnConnected);
+
+private void OnConnected(Socket socket)
+{
+    int sessionId = Interlocked.Increment(ref _lastSessionId);
+    ClientSession session = new(sessionId, socket);
+    _sessions[sessionId] = session;
+    session.Init();
+}
+```
+
+![RegisterAccept가 AcceptAsync를 부르고, false면 ProcessAccept로 바로 처리한 뒤 다시 요청하고, true면 완료를 기다렸다가 AdapterEventArgs.OnCompleted와 HandleCompleted를 거쳐 ProcessAccept로 들어오는 접속 받기 흐름](/images/posts/eap-pattern/accept-loop.webp)
 
 받기와 보내기도 이름만 다르고 같은 흐름입니다.
 
@@ -166,10 +168,6 @@ private bool ProcessAccept()
 | `ProcessReceive` | `ProcessSend` | `ProcessAccept` | 끝난 작업의 결과를 처리한다 |
 | `HandleReceiveCompleted` | `HandleSendCompleted` | `HandleCompleted` | 완료 진입점 |
 
-받기용 버퍼는 처음에 `RecvBuffer`를 한 번 연결하고 계속 씁니다.\
-보내기는 보낼 데이터가 매번 다르므로, 큐에서 꺼낼 때마다 버퍼를 연결합니다.\
-보낼 데이터는 `ArrayPool`에서 빌린 배열에 담겨 있고, 보내기가 끝나면 풀에 돌려줍니다.
-
 ### [2 - 2]. 구조: 플러그인(Core)과 모듈
 
 C# 프로그래밍이지만 Unreal C++에서의 플러그인 / 모듈 관계가 익숙하여\
@@ -177,11 +175,11 @@ C# 프로그래밍이지만 Unreal C++에서의 플러그인 / 모듈 관계가 
 
 ![PluginHSServer.NetFrameWork의 Session, RecvBuffer, SendBuffer, Adapter, ListenAdapter, ConnectAdapter, SocketAsyncEventArgs 상속 클래스와 이를 상속해서 쓰는 ModuleCS의 ClientSession, ServerSession, NetworkManager 상속 구조](/images/posts/eap-pattern/structure-inheritance.webp)
 
-위쪽 `PluginHSServer.NetFrameWork`에는 모든 서버 프로그래밍에서 쓰일 Core 부분만 둡니다.\
-아래쪽 `ModuleCS`는 Core의 `Session`을 상속해서 실제 Client / Server 통신을 합니다.\
-`ListenAdapter`와 `ConnectAdapter`는 공통 부모 `Adapter`를 상속합니다.\
-오른쪽의 `XxxEventArgs`들이 `SocketAsyncEventArgs`를 상속한 클래스입니다.
+**클래스 구조**\
+`PluginHSServer.NetFrameWork`에는 모든 서버에서 쓰일 Core만 둡니다.\
+`ModuleCS`는 Core의 `Session`을 상속해서 실제 Client / Server 통신을 합니다.
 
+**폴더 구조**\
 `PluginHSServer.NetFrameWork` 안은 역할에 따라 세 폴더로 나눴습니다.
 
 | 폴더 | 클래스 |
@@ -194,16 +192,12 @@ C# 프로그래밍이지만 Unreal C++에서의 플러그인 / 모듈 관계가 
 
 ![두 ModuleCS가 PluginHSServer.NetFrameWork를 사용해서 만들어지고, ConnectAdapter(플러그)가 ListenAdapter(콘센트)에 꽂혀 접속한 뒤 ClientSession과 ServerSession이 Send / Recv로 통신하는 그림](/images/posts/eap-pattern/adapter-plug.webp)
 
-① 클라이언트의 `ConnectAdapter`(플러그)가 서버의 `ListenAdapter`(콘센트)에 꽂히듯 접속합니다.\
-② 접속한 뒤에는 `ClientSession`과 `ServerSession`이 Send / Recv로 대화합니다.\
 접속은 `AdapterEventArgs`가, 대화는 `ReceiveEventArgs`와 `SendEventArgs`가 맡습니다.
 
 ## 3. 실행 결과
 
 ![서버 하나에 클라이언트 3개가 접속해서 유닛 이름을 담은 패킷을 보내고, 서버가 출력한 뒤 에코로 돌려주고, quit으로 연결을 끊는 실행 결과](/images/posts/eap-pattern/echo-3clients.webp)
 
-서버 하나에 클라이언트 3개가 접속해서 유닛 이름을 담은 패킷을 보냅니다.\
-서버는 받은 패킷을 출력하고, 보낸 클라이언트에게만 그대로 돌려줍니다.\
 실제 실행 기록을 바탕으로 다시 그린 화면입니다.
 
 ## 참고 자료

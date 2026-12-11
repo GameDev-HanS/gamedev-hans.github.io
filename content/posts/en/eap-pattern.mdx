@@ -10,13 +10,12 @@ history:
 ## Overview
 
 The asynchronous socket functions in C# .NET work with EAP (the Event-based Asynchronous Pattern).\
-The class at the center of it is `SocketAsyncEventArgs`.\
-The network framework I built inherits this `SocketAsyncEventArgs` to form its engine structure.\
-The Core lives in `PluginHSServer.NetFrameWork`, and `ModuleCS` inherits from it.
+The class at the center of it is `SocketAsyncEventArgs`.
 
-I built a simple Server - Client echo server.\
-NetFrameWork holds the common network engine code that both Client and Server use.\
-The engine handles TCP Listen / Send / Recv with the .NET EAP pattern.
+With this pattern, I built a simple Server - Client echo server.\
+The common network engine for both Client and Server lives in `PluginHSServer.NetFrameWork`.\
+`ModuleCS` inherits from it.\
+The engine handles TCP Listen / Send / Recv.
 
 | | C# .NET | My framework |
 | --- | --- | --- |
@@ -32,9 +31,7 @@ EAP exposes a class's asynchronous behavior using events and delegates.\
 An operation starts with a `MethodNameAsync` method, and a `MethodNameCompleted` event reports completion.
 
 For sockets, `SocketAsyncEventArgs` works this way.\
-Operations start with `AcceptAsync`, `ReceiveAsync` or `SendAsync`, and a `Completed` event is raised when done.\
-The official docs say the class was designed for high-performance network servers.\
-`SocketAsyncEventArgs` creates the object that holds the operation's state once and keeps reusing it.
+Operations start with `AcceptAsync`, `ReceiveAsync` or `SendAsync`, and a `Completed` event is raised when done.
 
 ### [1 - 2]. The SocketAsyncEventArgs Operation Pattern
 
@@ -75,30 +72,21 @@ Source : part of the example code in [SocketAsyncEventArgs Class - Microsoft Lea
 
 ## 2. Framework Structure Design
 
-### [2 - 1]. Using EventArgs
+### [2 - 1]. Applying EAP in the Framework: Accepting
 
 The framework doesn't register callbacks on the `Completed` event.\
 Instead, it inherits `SocketAsyncEventArgs` and overrides `OnCompleted`.\
-Each EventArgs remembers its owner and notifies it when the operation completes.
+Rather than binding an outside function, its own subclasses override it inside the class.\
+Which EventArgs class it is decides the function called on completion.
 
-```csharp
-internal sealed class AdapterEventArgs(Adapter adapter) : SocketAsyncEventArgs
-{
-    private readonly Adapter _adapter = adapter;
+| EventArgs | Called on completion |
+| --- | --- |
+| `AdapterEventArgs` | `Adapter.HandleCompleted` |
+| `ReceiveEventArgs` | `Session.HandleReceiveCompleted` |
+| `SendEventArgs` | `Session.HandleSendCompleted` |
 
-    // ------------------------------- //
-
-    protected override void OnCompleted(SocketAsyncEventArgs e) => _adapter.HandleCompleted();
-}
-```
-
-`ReceiveEventArgs` and `SendEventArgs` look the same.\
-They call `Session`'s `HandleReceiveCompleted` and `HandleSendCompleted`.
-
-A `Session` creates one of each when it is built, and reuses them until it disconnects.\
-One `SocketAsyncEventArgs` can't run two operations at once, so receiving and sending are split.
-
-In the docs example, `StartAccept` loops calling `AcceptAsync`; on `false` it runs `ProcessAccept` and calls again.\
+In the docs example, `StartAccept` loops calling `AcceptAsync`.\
+On `false` it runs `ProcessAccept` and calls again.\
 The completion callback also runs `ProcessAccept` and then calls `StartAccept` again.\
 `ProcessAccept` runs in two places, and the tangled loop and callback hurt readability.
 
@@ -139,19 +127,33 @@ private bool ProcessAccept()
     if (SocketArgs.SocketError == SocketError.OperationAborted)
         return false;
 
-    if (SocketArgs.SocketError == SocketError.Success && SocketArgs.AcceptSocket is { } socket)
-        NotifyConnected(socket);
+    if (SocketArgs.SocketError == SocketError.Success && SocketArgs.AcceptSocket is not null)
+        NotifyConnected(SocketArgs.AcceptSocket);
 
     return true;
 }
 ```
 
-![RegisterAccept calls AcceptAsync; on false, ProcessAccept handles it at once and requests again; on true, it waits, then comes back to ProcessAccept through AdapterEventArgs.OnCompleted and HandleCompleted](/images/posts/eap-pattern/accept-loop-en.webp)
+`NotifyConnected` hands the accepted socket to the callback the Adapter was created with.\
+On the server, `NetworkManager` builds a `ClientSession` from that socket and starts receiving.
 
-`RegisterAccept` calls `AcceptAsync`, and the path splits on the return value.\
-On `false` it is already done, so `ProcessAccept` handles it now and it requests again.\
-On `true` the function returns and waits; when done, it comes back through `OnCompleted`.\
-So `AcceptLoop` repeats handling and requesting while `false` comes back.
+```csharp
+// Adapter
+protected void NotifyConnected(Socket socket) => _onConnected(socket);
+
+// NetworkManager
+_listenAdapter = new ListenAdapter(endPoint, OnConnected);
+
+private void OnConnected(Socket socket)
+{
+    int sessionId = Interlocked.Increment(ref _lastSessionId);
+    ClientSession session = new(sessionId, socket);
+    _sessions[sessionId] = session;
+    session.Init();
+}
+```
+
+![RegisterAccept calls AcceptAsync; on false, ProcessAccept handles it at once and requests again; on true, it waits, then comes back to ProcessAccept through AdapterEventArgs.OnCompleted and HandleCompleted](/images/posts/eap-pattern/accept-loop-en.webp)
 
 Receiving and sending follow the same flow under different names.
 
@@ -162,10 +164,6 @@ Receiving and sending follow the same flow under different names.
 | `ProcessReceive` | `ProcessSend` | `ProcessAccept` | Handles the result |
 | `HandleReceiveCompleted` | `HandleSendCompleted` | `HandleCompleted` | Completion entry point |
 
-The receive buffer is bound to `RecvBuffer` once and used from then on.\
-For sending, the data differs every time, so the buffer is bound each time data is dequeued.\
-The data sits in an array rented from `ArrayPool`, returned to the pool after the send.
-
 ### [2 - 2]. Structure: Plugin (Core) and Modules
 
 This is C# programming, but I'm used to the plugin / module relationship in Unreal C++,\
@@ -173,11 +171,11 @@ so I named the structure this way.
 
 ![The inheritance structure: Session, RecvBuffer, SendBuffer, Adapter, ListenAdapter, ConnectAdapter and the SocketAsyncEventArgs subclasses in PluginHSServer.NetFrameWork, and ClientSession, ServerSession and NetworkManager in ModuleCS inheriting from them](/images/posts/eap-pattern/structure-inheritance-en.webp)
 
-`PluginHSServer.NetFrameWork` at the top holds only the Core every server needs.\
-`ModuleCS` at the bottom inherits Core's `Session` to do the actual client / server communication.\
-`ListenAdapter` and `ConnectAdapter` inherit a common parent, `Adapter`.\
-The `XxxEventArgs` classes on the right are the ones that inherit `SocketAsyncEventArgs`.
+**Class structure**\
+`PluginHSServer.NetFrameWork` holds only the Core every server needs.\
+`ModuleCS` inherits Core's `Session` to do the actual client / server communication.
 
+**Folder structure**\
 Inside `PluginHSServer.NetFrameWork`, the files are split into three folders by role.
 
 | Folder | Classes |
@@ -190,16 +188,12 @@ Inside `PluginHSServer.NetFrameWork`, the files are split into three folders by 
 
 ![Both ModuleCS projects are built with PluginHSServer.NetFrameWork; ConnectAdapter (plug) plugs into ListenAdapter (socket) to connect, then ClientSession and ServerSession talk with Send / Recv](/images/posts/eap-pattern/adapter-plug-en.webp)
 
-① The client's `ConnectAdapter` (plug) connects to the server's `ListenAdapter` (socket), like plugging in.\
-② Once connected, `ClientSession` and `ServerSession` talk with Send / Recv.\
 Connecting is up to `AdapterEventArgs`; talking, to `ReceiveEventArgs` and `SendEventArgs`.
 
 ## 3. Result
 
 ![One server with three clients connected; each client sends a packet with a unit name, the server prints it and echoes it back, then the clients disconnect with quit](/images/posts/eap-pattern/echo-3clients.webp)
 
-Three clients connect to one server and send packets carrying a unit name.\
-The server prints each packet and echoes it back only to the client that sent it.\
 The screen is redrawn from a real run log.
 
 ## References
