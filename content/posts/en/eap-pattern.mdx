@@ -128,21 +128,25 @@ private bool ProcessAccept()
         return false;
 
     if (SocketArgs.SocketError == SocketError.Success && SocketArgs.AcceptSocket is not null)
-        NotifyConnected(SocketArgs.AcceptSocket);
+        OnConnected(SocketArgs.AcceptSocket);
 
     return true;
 }
 ```
 
-`NotifyConnected` hands the accepted socket to the callback the Adapter was created with.\
-On the server, `NetworkManager` builds a `ClientSession` from that socket and starts receiving.
+`OnConnected` raises the `Connected` event with the accepted socket.\
+On the server, `NetworkManager` subscribes to it, builds a `ClientSession` and starts receiving.
 
 ```csharp
 // Adapter
-protected void NotifyConnected(Socket socket) => _onConnected(socket);
+public event Action<Socket>? Connected;
+
+protected void OnConnected(Socket socket) => Connected?.Invoke(socket);
 
 // NetworkManager
-_listenAdapter = new ListenAdapter(endPoint, OnConnected);
+_listenAdapter = new ListenAdapter(endPoint);
+_listenAdapter.Connected += OnConnected;
+_listenAdapter.Init();
 
 private void OnConnected(Socket socket)
 {

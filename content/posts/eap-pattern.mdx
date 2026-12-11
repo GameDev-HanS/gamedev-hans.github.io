@@ -132,21 +132,25 @@ private bool ProcessAccept()
         return false;
 
     if (SocketArgs.SocketError == SocketError.Success && SocketArgs.AcceptSocket is not null)
-        NotifyConnected(SocketArgs.AcceptSocket);
+        OnConnected(SocketArgs.AcceptSocket);
 
     return true;
 }
 ```
 
-`NotifyConnected`는 접속한 소켓을 Adapter를 만들 때 받은 콜백에 넘깁니다.\
-서버에서는 `NetworkManager`가 이 소켓으로 `ClientSession`을 만들고 받기를 시작합니다.
+`OnConnected`는 접속한 소켓을 `Connected` 이벤트로 알립니다.\
+서버에서는 `NetworkManager`가 이 이벤트를 구독해서 `ClientSession`을 만들고 받기를 시작합니다.
 
 ```csharp
 // Adapter
-protected void NotifyConnected(Socket socket) => _onConnected(socket);
+public event Action<Socket>? Connected;
+
+protected void OnConnected(Socket socket) => Connected?.Invoke(socket);
 
 // NetworkManager
-_listenAdapter = new ListenAdapter(endPoint, OnConnected);
+_listenAdapter = new ListenAdapter(endPoint);
+_listenAdapter.Connected += OnConnected;
+_listenAdapter.Init();
 
 private void OnConnected(Socket socket)
 {
