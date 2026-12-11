@@ -4,5 +4,6 @@
   "shader": "셰이더",
   "csharp": "C#",
   "multithreading": "멀티스레드",
-  "game-server": "게임 서버"
+  "game-server": "게임 서버",
+  "socket": "소켓"
 }

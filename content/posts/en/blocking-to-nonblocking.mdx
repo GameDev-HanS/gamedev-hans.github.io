@@ -1,0 +1,192 @@
+---
+title: "Blocking → Non-Blocking: Synchronous and Asynchronous"
+summary: |-
+  Written with the help of AI
+  Topic and concepts, structure, review and revisions : human
+history:
+  - { date: 2026-12-10, note: First published }
+  - { date: 2026-12-11, note: Refocused on our synchronous to asynchronous changes; EAP moved to its own post }
+---
+
+## Overview
+
+The first echo server used synchronous functions (`Accept`, `Receive`, `Send`).\
+While it was talking to one client, it couldn't handle another client's connection.\
+So I switched the three to the asynchronous `AcceptAsync`, `ReceiveAsync` and `SendAsync`.
+
+| | Synchronous (Blocking) | Asynchronous (Non-Blocking) |
+| --- | --- | --- |
+| When called | Stops until the work is done | Only makes a request and returns at once |
+| Result delivered | The function's return value | A completion callback, once the work is done |
+| C# socket functions | [`Accept`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.accept), [`Receive`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.receive), [`Send`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.send) | [`AcceptAsync`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.acceptasync), [`ReceiveAsync`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.receiveasync), [`SendAsync`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.sendasync) |
+| Multiple clients | One at a time | Many at once |
+
+## 1. Synchronous Functions (Blocking)
+
+### [1 - 1]. Example: An Echo Server Built with Synchronous Functions
+
+When a client connects, the server talks to it with `Receive` and `Send` until it disconnects.\
+Then it goes back to `Accept` and waits for the next client.
+
+```csharp
+listenSocket.Bind(endPoint);
+listenSocket.Listen(backlog: 10);
+
+while (true)
+{
+    // Stops until a connection arrives
+    using Socket clientSocket = listenSocket.Accept();
+    HandleClient(clientSocket);
+}
+
+static void HandleClient(Socket clientSocket)
+{
+    byte[] receiveBuffer = new byte[1024];
+
+    while (true)
+    {
+        // Stops until data arrives
+        int bytesReceived = clientSocket.Receive(receiveBuffer);
+        if (bytesReceived == 0)
+            break;
+
+        string text = Encoding.UTF8.GetString(receiveBuffer, 0, bytesReceived);
+        clientSocket.Send(Encoding.UTF8.GetBytes($"Echo : {text}"));
+    }
+
+    clientSocket.Shutdown(SocketShutdown.Both);
+}
+```
+
+### [1 - 2]. Problem: Other Clients Are Not Handled
+
+**When it happens:** Another client connects while one client is already connected
+
+If Client B connects and sends a message while Client A is connected, B gets no reply.\
+B's message is handled only after A disconnects.
+
+![While the server is stopped in Receive(A), B connects and sends a message but gets no reply; the server talks to B only after A disconnects](/images/posts/blocking-to-nonblocking/blocking-en.webp)
+
+### [1 - 3]. Cause: Synchronous Functions Stop Until the Work Is Done
+
+The server is talking to Client A, which is already connected, with `Receive` and `Send`.\
+A synchronous function doesn't return until its work is done.\
+So the server stops in `Receive` until A sends data.\
+While it is stopped, the next `Accept` is never called, so B can't be handled.
+
+## 2. Asynchronous Functions (Non-Blocking)
+
+### [2 - 1]. How It Works
+
+An asynchronous function only makes a request and returns at once.\
+While waiting, the thread doesn't stop and does other work.\
+When the work is done, a completion callback runs and continues.
+
+![The server requests AcceptAsync and returns, then continues in the completion callback each time an accept or receive finishes, handling A and B together](/images/posts/blocking-to-nonblocking/async-flow-en.webp)
+
+If `xxxAsync` returns `true`, the work is pending and the completion callback runs later.\
+If it returns `false`, the work is already done, so the result is handled right away.
+
+### [2 - 2]. Accept → AcceptAsync
+
+**Problem in the previous code:** `Accept` stops until a connection arrives.\
+After accepting, the next `Accept` isn't called until `HandleClient` finishes.
+
+```csharp
+// blocks until a connection arrives; next Accept only after HandleClient
+using Socket clientSocket = listenSocket.Accept();
+HandleClient(clientSocket);
+```
+
+**What changed:** `AcceptAsync` only requests a connection and returns at once.\
+When a connection arrives, it starts receiving from that client and requests the next connection.
+
+```csharp
+void StartAccept()
+{
+    acceptArgs.AcceptSocket = null;
+
+    // false: a connection already arrived → handle it now
+    if (listenSocket.AcceptAsync(acceptArgs) == false)
+        ProcessAccept(acceptArgs);
+}
+
+// called by the completion callback, or when AcceptAsync returns false
+void ProcessAccept(SocketAsyncEventArgs args)
+{
+    StartReceive(args.AcceptSocket!); // start receiving from this client (without waiting)
+    StartAccept();                    // request the next connection right away
+}
+```
+
+**Why:** It goes to accept the next connection without waiting for the client.\
+So B's connection can be accepted even while talking to A.
+
+### [2 - 3]. Receive → ReceiveAsync
+
+**Problem in the previous code:** `Receive` stops until data arrives.\
+Meanwhile the thread can't handle any other client.
+
+```csharp
+byte[] receiveBuffer = new byte[1024];
+
+// blocks until data arrives
+int bytesReceived = clientSocket.Receive(receiveBuffer);
+```
+
+**What changed:** Each client has a receive buffer, and `ReceiveAsync` just requests and returns.\
+The receive buffer is attached once at the start and reused.
+
+```csharp
+// attach once at the start
+receiveArgs.SetBuffer(receiveBuffer, 0, receiveBuffer.Length);
+
+void StartReceive()
+{
+    // false: data already received → handle it now
+    if (socket.ReceiveAsync(receiveArgs) == false)
+        ProcessReceive(receiveArgs);
+}
+```
+
+**Why:** The thread doesn't stop even while waiting for data.\
+Objects and buffers are reused instead of being created for every receive.
+
+### [2 - 4]. Send → SendAsync
+
+**Problem in the previous code:** `Send` stops until everything is sent.
+
+```csharp
+// blocks until everything is sent
+clientSocket.Send(Encoding.UTF8.GetBytes($"Echo : {text}"));
+```
+
+**What changed:** `SendAsync` only requests the send and returns.\
+One `SocketAsyncEventArgs` can send only one at a time.\
+Calling `SendAsync` again while a send is in progress throws `InvalidOperationException`.\
+So data to send is queued, and the next one is sent when a send finishes.
+
+```csharp
+void Send(byte[] data)
+{
+    lock (sendLock)
+    {
+        sendQueue.Enqueue(data);
+
+        // if a send is in progress, just queue it
+        if (sending)
+            return;
+
+        sending = true;
+    }
+
+    StartSend(); // when a send finishes, the rest of the queue is sent next
+}
+```
+
+**Why:** The thread doesn't stop while sending.\
+Data that comes in during a send is also sent in order, without an exception.
+
+### [2 - 5]. Result
+
+Even while A is connected, B's messages are handled right away.
