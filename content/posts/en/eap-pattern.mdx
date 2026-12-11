@@ -14,6 +14,10 @@ The class at the center of it is `SocketAsyncEventArgs`.\
 The network framework I built inherits this `SocketAsyncEventArgs` to form its engine structure.\
 The Core lives in `PluginHSServer.NetFrameWork`, and `ModuleCS` inherits from it.
 
+I built a simple Server - Client echo server.\
+NetFrameWork holds the common network engine code that both Client and Server use.\
+The engine handles TCP Listen / Send / Recv with the .NET EAP pattern.
+
 | | C# .NET | My framework |
 | --- | --- | --- |
 | Class | `SocketAsyncEventArgs` | Subclassed `XxxEventArgs` |
@@ -30,7 +34,6 @@ An operation starts with a `MethodNameAsync` method, and a `MethodNameCompleted`
 For sockets, `SocketAsyncEventArgs` works this way.\
 Operations start with `AcceptAsync`, `ReceiveAsync` or `SendAsync`, and a `Completed` event is raised when done.\
 The official docs say the class was designed for high-performance network servers.\
-The older Begin/End pattern allocates a new `IAsyncResult` object for every async operation.\
 `SocketAsyncEventArgs` creates the object that holds the operation's state once and keeps reusing it.
 
 ### [1 - 2]. The SocketAsyncEventArgs Operation Pattern
@@ -53,141 +56,151 @@ Usually a callback is registered on the `Completed` event.\
 The `Completed` event is raised when the `protected virtual` method `OnCompleted` is called.
 
 ```csharp
-SocketAsyncEventArgs receiveArgs = new();
-receiveArgs.Completed += (_, args) => ProcessReceive(args);
+// Start()
+// post accepts on the listening socket
+SocketAsyncEventArgs acceptEventArg = new SocketAsyncEventArgs();
+acceptEventArg.Completed += new EventHandler<SocketAsyncEventArgs>(AcceptEventArg_Completed);
+StartAccept(acceptEventArg);
 
-// false: already done → Completed won't be raised, so handle it directly
-if (socket.ReceiveAsync(receiveArgs) == false)
-    ProcessReceive(receiveArgs);
+// ProcessAccept()
+// As soon as the client is connected, post a receive to the connection
+bool willRaiseEvent = e.AcceptSocket.ReceiveAsync(readEventArgs);
+if (!willRaiseEvent)
+{
+    ProcessReceive(readEventArgs);
+}
 ```
+
+Source : part of the example code in [SocketAsyncEventArgs Class - Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socketasynceventargs)
 
 ## 2. Framework Structure Design
 
-### [2 - 1]. Structure: Plugin (Core) and Modules
+### [2 - 1]. Using EventArgs
+
+The framework doesn't register callbacks on the `Completed` event.\
+Instead, it inherits `SocketAsyncEventArgs` and overrides `OnCompleted`.\
+Each EventArgs remembers its owner and notifies it when the operation completes.
+
+```csharp
+internal sealed class AdapterEventArgs(Adapter adapter) : SocketAsyncEventArgs
+{
+    private readonly Adapter _adapter = adapter;
+
+    // ------------------------------- //
+
+    protected override void OnCompleted(SocketAsyncEventArgs e) => _adapter.HandleCompleted();
+}
+```
+
+`ReceiveEventArgs` and `SendEventArgs` look the same.\
+They call `Session`'s `HandleReceiveCompleted` and `HandleSendCompleted`.
+
+A `Session` creates one of each when it is built, and reuses them until it disconnects.\
+One `SocketAsyncEventArgs` can't run two operations at once, so receiving and sending are split.
+
+In the docs example, `StartAccept` loops calling `AcceptAsync`; on `false` it runs `ProcessAccept` and calls again.\
+The completion callback also runs `ProcessAccept` and then calls `StartAccept` again.\
+`ProcessAccept` runs in two places, and the tangled loop and callback hurt readability.
+
+So I split requesting from handling.\
+`RegisterXxx` requests; only `XxxLoop` handles results and requests again.
+
+```csharp
+// ListenAdapter
+internal override void HandleCompleted() => AcceptLoop();
+
+private void AcceptLoop()
+{
+    do
+    {
+        if (ProcessAccept() == false)
+            return;
+    }
+    while (RegisterAccept() == false);
+}
+
+// false를 받으면 호출한 쪽이 결과를 바로 처리해야 한다
+private bool RegisterAccept()
+{
+    SocketArgs.AcceptSocket = null;
+
+    try
+    {
+        return Socket.AcceptAsync(SocketArgs);
+    }
+    catch (ObjectDisposedException)
+    {
+        return true;
+    }
+}
+
+private bool ProcessAccept()
+{
+    if (SocketArgs.SocketError == SocketError.OperationAborted)
+        return false;
+
+    if (SocketArgs.SocketError == SocketError.Success && SocketArgs.AcceptSocket is { } socket)
+        NotifyConnected(socket);
+
+    return true;
+}
+```
+
+![RegisterAccept calls AcceptAsync; on false, ProcessAccept handles it at once and requests again; on true, it waits, then comes back to ProcessAccept through AdapterEventArgs.OnCompleted and HandleCompleted](/images/posts/eap-pattern/accept-loop-en.webp)
+
+`RegisterAccept` calls `AcceptAsync`, and the path splits on the return value.\
+On `false` it is already done, so `ProcessAccept` handles it now and it requests again.\
+On `true` the function returns and waits; when done, it comes back through `OnCompleted`.\
+So `AcceptLoop` repeats handling and requesting while `false` comes back.
+
+Receiving and sending follow the same flow under different names.
+
+| Receive | Send | Accept | Role |
+| --- | --- | --- | --- |
+| `RegisterReceive` | `RegisterSend` | `RegisterAccept` | Requests `xxxAsync` once |
+| `ReceiveLoop` | `SendLoop` | `AcceptLoop` | Handle, then request again |
+| `ProcessReceive` | `ProcessSend` | `ProcessAccept` | Handles the result |
+| `HandleReceiveCompleted` | `HandleSendCompleted` | `HandleCompleted` | Completion entry point |
+
+The receive buffer is bound to `RecvBuffer` once and used from then on.\
+For sending, the data differs every time, so the buffer is bound each time data is dequeued.\
+The data sits in an array rented from `ArrayPool`, returned to the pool after the send.
+
+### [2 - 2]. Structure: Plugin (Core) and Modules
 
 This is C# programming, but I'm used to the plugin / module relationship in Unreal C++,\
 so I named the structure this way.
 
-![The structure: Session, RecvBuffer, SendBuffer, Adapter, ListenAdapter, ConnectAdapter and the SocketAsyncEventArgs subclasses in PluginHSServer.NetFrameWork, and ClientSession, ServerSession and NetworkManager in ModuleCS inheriting from them](/images/posts/eap-pattern/structure-en.webp)
+![The inheritance structure: Session, RecvBuffer, SendBuffer, Adapter, ListenAdapter, ConnectAdapter and the SocketAsyncEventArgs subclasses in PluginHSServer.NetFrameWork, and ClientSession, ServerSession and NetworkManager in ModuleCS inheriting from them](/images/posts/eap-pattern/structure-inheritance-en.webp)
 
-The figure above is the **structure**: which project each class lives in, and what it inherits.\
 `PluginHSServer.NetFrameWork` at the top holds only the Core every server needs.\
 `ModuleCS` at the bottom inherits Core's `Session` to do the actual client / server communication.\
 `ListenAdapter` and `ConnectAdapter` inherit a common parent, `Adapter`.\
 The `XxxEventArgs` classes on the right are the ones that inherit `SocketAsyncEventArgs`.
 
-### [2 - 2]. Flow: Connecting and Talking
+Inside `PluginHSServer.NetFrameWork`, the files are split into three folders by role.
+
+| Folder | Classes |
+| --- | --- |
+| `Session` | `Session` |
+| `Buffer` | `RecvBuffer`, `SendBuffer` |
+| `Core` | `Adapter`, `ListenAdapter`, `ConnectAdapter`, `ReceiveEventArgs`, `SendEventArgs`, `AdapterEventArgs` |
+
+### [2 - 3]. Flow: Connecting and Talking
 
 ![Both ModuleCS projects are built with PluginHSServer.NetFrameWork; ConnectAdapter (plug) plugs into ListenAdapter (socket) to connect, then ClientSession and ServerSession talk with Send / Recv](/images/posts/eap-pattern/adapter-plug-en.webp)
 
-The figure above is the **flow** of how the server and client connect.\
 ① The client's `ConnectAdapter` (plug) connects to the server's `ListenAdapter` (socket), like plugging in.\
 ② Once connected, `ClientSession` and `ServerSession` talk with Send / Recv.\
 Connecting is up to `AdapterEventArgs`; talking, to `ReceiveEventArgs` and `SendEventArgs`.
 
-### [2 - 3]. Structure: Who Owns the EventArgs, and the Call Order
+## 3. Result
 
-The framework doesn't register callbacks on the `Completed` event.\
-Instead, it inherits `SocketAsyncEventArgs` and overrides `OnCompleted`.
+![One server with three clients connected; each client sends a packet with a unit name, the server prints it and echoes it back, then the clients disconnect with quit](/images/posts/eap-pattern/echo-3clients.webp)
 
-![Session owns ReceiveEventArgs and SendEventArgs, Adapter owns AdapterEventArgs; calls go ① xxxAsync, ② OnCompleted, ③ the owner's handler](/images/posts/eap-pattern/eventargs-en.webp)
-
-The figure above is the **structure**: who owns each EventArgs, and the order of calls.\
-`Session` owns `ReceiveEventArgs` and `SendEventArgs`, and `Adapter` owns `AdapterEventArgs`.\
-Each EventArgs remembers its owner and notifies it when the operation completes.
-
-```csharp
-internal sealed class ReceiveEventArgs(Session session) : SocketAsyncEventArgs
-{
-    private readonly Session _session = session;
-
-    // ② runs when the operation completes → ③ notifies its session
-    protected override void OnCompleted(SocketAsyncEventArgs e) => _session.HandleReceiveCompleted();
-}
-```
-
-`SendEventArgs` calls `HandleSendCompleted`, and `AdapterEventArgs` calls `Adapter`'s `OnCompleted`.
-
-### [2 - 4]. Using ReceiveEventArgs / SendEventArgs
-
-A `Session` creates one of each when it is built, and reuses them until it disconnects.\
-One `SocketAsyncEventArgs` can't run two operations at once, so receiving and sending are split.
-
-```csharp
-protected Session(Socket socket)
-{
-    _receiveArgs = new ReceiveEventArgs(this);
-    _receiveArgs.SetBuffer(_recvBuffer.Buffer, 0, _recvBuffer.Buffer.Length);
-    _sendArgs = new SendEventArgs(this);
-}
-
-private void ReceiveLoop()
-{
-    while (true)
-    {
-        // ① true: still pending → comes back to HandleReceiveCompleted through ② and ③
-        if (_socket.ReceiveAsync(_receiveArgs))
-            return;
-
-        // false: done already → handle it directly and receive again
-        if (ProcessReceive() == false)
-            return;
-    }
-}
-
-internal void HandleReceiveCompleted()
-{
-    if (ProcessReceive())
-        ReceiveLoop();
-}
-```
-
-The receive buffer is bound to `RecvBuffer` once and used from then on.\
-For sending, the data differs every time, so the buffer is bound each time data is dequeued.
-
-```csharp
-while (_sendBuffer.TryDequeue(out byte[]? data))
-{
-    _sendArgs.SetBuffer(data, 0, data.Length);
-
-    if (_socket.SendAsync(_sendArgs))
-        return;
-
-    if (ProcessSend() == false)
-        return;
-}
-```
-
-### [2 - 5]. Using AdapterEventArgs
-
-`ListenAdapter` and `ConnectAdapter` use one `AdapterEventArgs` made by `Adapter`.\
-On completion `Adapter`'s `OnCompleted` runs, and each child overrides what it does.
-
-```csharp
-// ListenAdapter
-internal override void OnCompleted()
-{
-    if (ProcessAccept())
-        AcceptLoop();
-}
-
-private void AcceptLoop()
-{
-    while (true)
-    {
-        SocketArgs.AcceptSocket = null; // clear the previous socket before reuse
-
-        if (Socket.AcceptAsync(SocketArgs))
-            return;
-
-        if (ProcessAccept() == false)
-            return;
-    }
-}
-```
-
-`ConnectAdapter` sets `RemoteEndPoint` and calls `ConnectAsync` only once.\
-Either way, the connected socket goes to the module and becomes a `Session`; [2 - 4] takes it from there.
+Three clients connect to one server and send packets carrying a unit name.\
+The server prints each packet and echoes it back only to the client that sent it.\
+The screen is redrawn from a real run log.
 
 ## References
 
