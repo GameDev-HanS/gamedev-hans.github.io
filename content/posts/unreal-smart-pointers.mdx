@@ -307,6 +307,8 @@ TStrongObjectPtr<UMyObject> MyObject;
 
 ### [5 - 3]. UPROPERTY 원시 포인터와 TObjectPtr의 차이
 
+> `UPROPERTY()`는 객체를 GC로부터 지키기 위해, `TObjectPtr`은 에디터 기능과 증분 GC를 위해 사용합니다.
+
 ```cpp
 UPROPERTY()
 UMyOtherObject* RawObject;            // 원시 포인터
@@ -323,10 +325,11 @@ TObjectPtr<UMyOtherObject> ObjectPtr; // TObjectPtr
 | GC로부터 객체를 지킴 | O | O |
 | 에디터: 접근 추적, 지연 로드 | X | O |
 | 증분 GC (Incremental GC) | 안전하지 않음 | 지원 |
-| 패키징한 게임의 성능 | 기준 | 원시 포인터와 같음 |
 
 - **접근 추적, 지연 로드**: 에디터 빌드에서 어떤 객체를 참조하는지 추적하고, 아직 로드되지 않은 객체는 실제로 접근할 때 로드할 수 있습니다.
 - **증분 GC**: GC 작업을 여러 프레임에 나눠서 하는 실험 단계 기능입니다. 작업 도중에 포인터가 바뀌면 GC가 놓칠 수 있는데, `TObjectPtr`은 대입하는 순간 객체를 "도달 가능"으로 표시합니다(write barrier). 원시 포인터는 이 표시가 없어 사용 중인 객체가 일찍 삭제될 수 있습니다.
+
+패키징 빌드 시에는 `TObjectPtr`이 원시 포인터로 변환됩니다.
 
 원시 포인터도 계속 사용할 수 있지만, Epic은 `UPROPERTY` 멤버 변수에 `TObjectPtr`을 권장합니다.\
 지역 변수와 함수 매개변수는 원시 포인터(`T*`)를 그대로 사용합니다.

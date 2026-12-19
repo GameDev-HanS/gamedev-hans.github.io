@@ -303,6 +303,8 @@ Source: part of the example code in [Object Pointers - Epic Games](https://dev.e
 
 ### [5 - 3]. UPROPERTY Raw Pointer vs TObjectPtr
 
+> Use `UPROPERTY()` to keep the object from GC, and `TObjectPtr` for editor features and incremental GC.
+
 ```cpp
 UPROPERTY()
 UMyOtherObject* RawObject;            // Raw pointer
@@ -319,10 +321,11 @@ The difference is that `TObjectPtr` can tell the engine when the pointer is acce
 | Keeps the object from GC | O | O |
 | Editor: access tracking, lazy load | X | O |
 | Incremental GC | Not safe | Supported |
-| Performance in a packaged game | Baseline | Same as a raw pointer |
 
 - **Access tracking, lazy load**: In editor builds, the engine can track which objects are referenced, and load an object only when it is actually accessed.
 - **Incremental GC**: An experimental feature that spreads GC work over several frames. If a pointer changes midway, the GC can miss it, so `TObjectPtr` marks the object as reachable at the moment of assignment (a write barrier). A raw pointer has no such mark, so an object still in use can be deleted too early.
+
+In packaged builds, `TObjectPtr` is converted to a raw pointer.
 
 Raw pointers still work, but Epic recommends `TObjectPtr` for `UPROPERTY` member variables.\
 Keep using raw pointers (`T*`) for local variables and function parameters.
