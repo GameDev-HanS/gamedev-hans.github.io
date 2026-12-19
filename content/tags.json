@@ -5,5 +5,7 @@
   "csharp": "C#",
   "multithreading": "멀티스레드",
   "game-server": "게임 서버",
-  "socket": "소켓"
+  "socket": "소켓",
+  "unreal": "언리얼",
+  "cpp": "C++"
 }

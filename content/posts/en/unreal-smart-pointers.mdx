@@ -1,0 +1,398 @@
+---
+title: "Unreal Smart Pointers: TSharedRef, TSharedPtr, TWeakPtr, TObjectPtr"
+summary: |-
+  Written with the help of AI
+  Topic and concepts, structure, review and revisions : human
+history:
+  - { date: 2026-12-19, note: First published }
+---
+
+## Overview
+
+Unreal smart pointers are Unreal's own implementation of C++11 smart pointers.\
+There is one set for regular C++ objects and another for Unreal objects (`UObject`).
+
+### For Regular C++ Objects
+
+`TSharedPtr` is a nullable type, so it allows null.\
+`TSharedRef` is the non-nullable counterpart of `TSharedPtr`, so it does not allow null.\
+Both share ownership of an object, and the object is deleted when the **reference count**, the number of owners, reaches 0.
+
+`TWeakPtr` does not own the object. It only observes it.\
+It is a weak reference, so it does not affect the object's lifetime.\
+That is why, every time you use it, you must convert it to a `TSharedPtr` and check with `IsValid()` that the object is valid first.
+
+| | `TSharedRef` | `TSharedPtr` | `TWeakPtr` |
+| --- | --- | --- | --- |
+| Owns (affects object lifetime) | O | O | X |
+| Null | Not allowed | Allowed | Allowed |
+| Access | Use directly | Check `IsValid()` first | Convert with `Pin()`, then check `IsValid()` |
+
+### For Unreal Objects (UObject)
+
+The three above cannot be used with `UObject`.\
+`UObject` is managed by garbage collection (GC), not reference counting, so it has its own pointers.
+
+| Pointer | Role |
+| --- | --- |
+| `TObjectPtr` | Member variable used with `UPROPERTY` |
+| `TStrongObjectPtr` | Owning from a non-`UObject` class |
+| `TWeakObjectPtr` | Observing without owning |
+| `TSoftObjectPtr` | Path of an asset to load when needed |
+
+## 1. Reference Count
+
+### [1 - 1]. The Number That Decides When to Delete
+
+The reference count is **the number of smart pointers that own the object**.\
+It goes up by 1 when an owner is added and down by 1 when an owner goes away.\
+The object is deleted the moment it reaches 0, so you never call `delete` yourself.
+
+| Action | Reference count |
+| --- | --- |
+| Create with `MakeShared` | Starts at 1 |
+| Copy a `TSharedRef` or `TSharedPtr` | +1 |
+| Leave scope, `Reset()`, assign another object | -1 |
+| Move with `MoveTemp` | No change (only ownership moves) |
+| Create a `TWeakPtr` | No change (does not own) |
+
+```cpp
+TSharedRef<FMyObject> Ref = MakeShared<FMyObject>(); // 1
+{
+    TSharedPtr<FMyObject> Ptr = Ref; // 2 (owner added)
+    TWeakPtr<FMyObject> Weak = Ptr;  // 2 (does not own, so no change)
+}                                    // 1 (Ptr leaves scope)
+```
+
+When `Ref` also leaves scope, the count reaches 0 and the object is deleted.
+
+### [1 - 2]. Reference Controller
+
+The reference count is **not a value that each smart pointer keeps for itself**.\
+Each original object has one reference count block, the **reference controller**, and the smart pointers all point to that block.
+
+```
+PtrA ──┐
+PtrB ──┼──▶ [ Reference controller ]  SharedReferenceCount = 3
+PtrC ──┘
+```
+
+If each smart pointer kept its own number, the numbers in `PtrB` and `PtrC` would not change when `PtrA` goes away.\
+Then nobody could tell who the last owner is, or when to delete the object.\
+Because they point to the same block, many smart pointers can manage the original object's reference count together.
+
+So a smart pointer holds two pointers.
+
+| Pointer it holds | Points to |
+| --- | --- |
+| Object pointer | The original object |
+| Controller pointer | The reference count block |
+
+Copying a smart pointer copies both pointers and adds 1 to the count in the block.\
+The controller holds two counts.
+
+| Count | What it counts | When it reaches 0 |
+| --- | --- | --- |
+| `SharedReferenceCount` | `TSharedRef`, `TSharedPtr` | The object is destroyed |
+| `WeakReferenceCount` | `TWeakPtr` (+1 while there is any owner) | The controller is deleted |
+
+Even after the object is deleted, the controller stays as long as a `TWeakPtr` remains.\
+That is how a `TWeakPtr` can check `SharedReferenceCount` and know the object is already gone.
+
+> Do not create another smart pointer from the raw pointer of an object that is already owned.\
+> That makes two controllers with separate counts, and the object gets deleted twice.
+
+Source: `TReferenceControllerBase` in `SharedPointerInternals.h`, UE 5.8 engine source
+
+## 2. TSharedRef
+
+### [2 - 1]. Non-nullable Type
+
+`TSharedRef` is a non-nullable type, so it always points to a valid object.\
+It needs an object when it is created, and it has no `IsValid()` function.
+
+```cpp
+// Create a shared reference to a new node
+TSharedRef<FMyObjectType> NewReference = MakeShared<FMyObjectType>();
+
+// Neither of these will compile:
+TSharedRef<FMyObjectType> UnassignedReference;
+TSharedRef<FMyObjectType> NullAssignedReference = nullptr;
+```
+
+Source: part of the example code in [Shared References - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-references-in-unreal-engine?lang=en-US)
+
+It cannot be emptied, but unlike a C++ reference (`&`), it can be reassigned to another object.
+
+### [2 - 2]. MakeShared
+
+There are two ways to create a smart pointer.\
+You can create an object yourself with `new` and pass it in to turn it into a smart pointer, or let `MakeShared` create both the object and the smart pointer in one step.
+
+```cpp
+// 1. Create the object with new, then pass it in to make a smart pointer
+TSharedPtr<FMyObject> PtrA = MakeShareable(new FMyObject());
+
+// 2. MakeShared does both operations together
+TSharedPtr<FMyObject> PtrB = MakeShared<FMyObject>();
+```
+
+The number of memory allocations also differs.\
+The reference controller that holds the count needs memory too, not just the object.
+
+| Method | Memory allocations |
+| --- | --- |
+| `MakeShareable(new T())` | 2 (object and controller separately) |
+| `MakeShared<T>()` | 1 (object and controller in one block) |
+
+So `MakeShared` is the usual choice.
+
+## 3. TSharedPtr
+
+### [3 - 1]. Nullable Type
+
+`TSharedPtr` is a nullable type, so it can be empty.\
+Use it when the object is set later or cleared along the way, and check that it is valid before access.
+
+```cpp
+TSharedPtr<FMyObject> Ptr;         // Empty
+Ptr = MakeShared<FMyObject>();     // Reference count 1
+TSharedPtr<FMyObject> Other = Ptr; // Reference count 2
+
+if (Ptr.IsValid())
+{
+    Ptr->DoSomething();
+}
+
+Ptr.Reset();   // Reference count 1
+Other.Reset(); // Reference count 0 → object deleted
+```
+
+### [3 - 2]. Converting to and from TSharedRef
+
+| Direction | How |
+| --- | --- |
+| `TSharedRef` → `TSharedPtr` | Plain assignment (always safe) |
+| `TSharedPtr` → `TSharedRef` | `ToSharedRef()` (fails a `check` if empty) |
+
+```cpp
+TSharedPtr<FMyObjectType> MySharedPointer = MySharedReference;
+
+// Ensure your shared pointer is valid before dereferencing to avoid a potential assertion.
+if (MySharedPointer.IsValid())
+{
+    MySharedReference = MySharedPointer.ToSharedRef();
+}
+```
+
+Source: part of the example code in [Shared Pointers - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-pointers-in-unreal-engine?lang=en-US)
+
+### [3 - 3]. Dereferencing and Access
+
+Access the object with `->` and `*`, like a regular C++ pointer.\
+It can be empty, so always check that it is valid before access.\
+`if (Node)` is the same check as `if (Node.IsValid())`.
+
+```cpp
+// Check that Node references a valid object before dereferencing.
+if (Node)
+{
+    // Each of these three lines dereferences Node and calls ListChildren on the object.
+    Node->ListChildren();
+    Node.Get()->ListChildren();
+    (*Node).ListChildren();
+}
+```
+
+Source: part of the example code in [Shared Pointers - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-pointers-in-unreal-engine?lang=en-US)
+
+## 4. TWeakPtr
+
+### [4 - 1]. A Reference That Does Not Own
+
+`TWeakPtr` is a weak reference and does not affect the object's lifetime.\
+The object it points to may already be deleted, so you cannot access it directly.\
+Follow these steps every time you use it.
+
+1. Convert it to a `TSharedPtr` with `Pin()`.
+2. Check that the object is valid with `IsValid()`.
+3. Use the object only when it is valid.
+
+```cpp
+TSharedPtr<FMyObject> Ptr = MakeShared<FMyObject>();
+TWeakPtr<FMyObject> Weak = Ptr; // Owning reference count stays 1
+
+TSharedPtr<FMyObject> Pinned = Weak.Pin();
+if (Pinned.IsValid())
+{
+    Pinned->DoSomething(); // Not deleted while Pinned exists
+}
+
+Pinned.Reset();
+Ptr.Reset(); // No owners left, object deleted; Weak.Pin() now returns an empty TSharedPtr
+```
+
+> Check the result of `Pin()` rather than checking `Weak.IsValid()` first.\
+> With multiple threads, the object can be deleted between the two calls.\
+> The [official documentation](https://dev.epicgames.com/documentation/unreal-engine/weak-pointers-in-unreal-engine?lang=en-US) also recommends `Pin()` for checks that lead to accessing the object.
+
+### [4 - 2]. Breaking Circular References
+
+If two objects hold each other with `TSharedPtr`, the reference count never reaches 0 and memory leaks.\
+Changing one side to `TWeakPtr` solves it.
+
+```cpp
+struct FChild;
+
+struct FParent
+{
+    TSharedPtr<FChild> Child; // The parent owns the child
+};
+
+struct FChild
+{
+    TWeakPtr<FParent> Parent; // The child only observes the parent
+};
+```
+
+## 5. Pointers for UObject: The TObjectPtr Family
+
+### [5 - 1]. GC Instead of Reference Counting
+
+A `UObject` is deleted not when a reference count reaches 0, but **when the GC cannot reach it**.\
+The GC starts from the root, follows references, and removes the objects it did not reach.
+
+Unlike smart pointers, this approach is **safe with circular references**.\
+Even if two objects reference each other, both are removed when they cannot be reached from the root.
+
+| When two objects reference each other | Decided by | Result |
+| --- | --- | --- |
+| `TSharedPtr` | Is the reference count 0? | Each keeps a count of 1, so memory leaks |
+| `UPROPERTY` + `TObjectPtr` | Is it reachable from the root? | Both are removed when unreachable |
+
+> `TStrongObjectPtr` is the exception.\
+> It keeps the object alive even when the root cannot reach it, so `UObject`s that hold each other with `TStrongObjectPtr` are never removed.
+
+Pointers for `UObject` differ in whether they keep the object from GC.
+
+| Pointer | Keeps the object from GC | Use | Similar regular pointer |
+| --- | --- | --- | --- |
+| `TObjectPtr` | O (only with `UPROPERTY`) | Members of a `UCLASS` or `USTRUCT` | `TSharedPtr` |
+| `TStrongObjectPtr` | O | Owning from a non-`UObject` class | `TSharedPtr` |
+| `TWeakObjectPtr` | X | Observing without owning | `TWeakPtr` |
+| `TSoftObjectPtr` | X | Path of an asset to load when needed | None |
+
+### [5 - 2]. TObjectPtr and TStrongObjectPtr
+
+`TObjectPtr` replaces raw pointers (`T*`) in member variables.\
+`TObjectPtr` alone does not keep the object alive. **You must add `UPROPERTY()`** for the GC to see the reference.
+
+In a regular C++ class, where `UPROPERTY` is not available, `TStrongObjectPtr` keeps the object alive.\
+It is expensive to create and destroy, so use it only where you really need it.
+
+```cpp
+// Member of a UObject class
+UPROPERTY()
+TObjectPtr<UMyOtherObject> MyOtherObject;
+
+// Member of a non-UObject class
+TStrongObjectPtr<UMyObject> MyObject;
+```
+
+Source: part of the example code in [Object Pointers - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/object-pointers-in-unreal-engine?lang=en-US)
+
+### [5 - 3]. UPROPERTY Raw Pointer vs TObjectPtr
+
+```cpp
+UPROPERTY()
+UMyOtherObject* RawObject;            // Raw pointer
+
+UPROPERTY()
+TObjectPtr<UMyOtherObject> ObjectPtr; // TObjectPtr
+```
+
+Both have `UPROPERTY()`, so **the GC sees the reference and keeps the object alive in both cases.**\
+The difference is that `TObjectPtr` can tell the engine when the pointer is accessed or assigned.
+
+| | `UPROPERTY` + `T*` | `UPROPERTY` + `TObjectPtr` |
+| --- | --- | --- |
+| Keeps the object from GC | O | O |
+| Editor: access tracking, lazy load | X | O |
+| Incremental GC | Not safe | Supported |
+| Performance in a packaged game | Baseline | Same as a raw pointer |
+
+- **Access tracking, lazy load**: In editor builds, the engine can track which objects are referenced, and load an object only when it is actually accessed.
+- **Incremental GC**: An experimental feature that spreads GC work over several frames. If a pointer changes midway, the GC can miss it, so `TObjectPtr` marks the object as reachable at the moment of assignment (a write barrier). A raw pointer has no such mark, so an object still in use can be deleted too early.
+
+Raw pointers still work, but Epic recommends `TObjectPtr` for `UPROPERTY` member variables.\
+Keep using raw pointers (`T*`) for local variables and function parameters.
+
+Source: [Unreal Engine 5 Migration Guide](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-migration-guide?lang=en-US), [Incremental Garbage Collection](https://dev.epicgames.com/documentation/unreal-engine/incremental-garbage-collection-in-unreal-engine?lang=en-US), and `ObjectPtr.h` in the UE 5.8 engine source
+
+### [5 - 4]. TWeakObjectPtr
+
+Like `TWeakPtr`, it does not affect the object's lifetime, and it is treated as null once the object is deleted.\
+So you must check that it is valid every time you use it.
+
+```cpp
+TWeakObjectPtr<UMyObject> WeakObject = MyObject;
+
+// Game thread: check the result of Get()
+if (UMyObject* Object = WeakObject.Get())
+{
+    Object->DoSomething();
+}
+
+// Other threads: Pin() blocks GC of the object while it is in use
+if (TStrongObjectPtr<UMyObject> StrongObject = WeakObject.Pin())
+{
+    StrongObject->DoSomething();
+}
+```
+
+`TWeakPtr::Pin()` returns a `TSharedPtr`, and `TWeakObjectPtr::Pin()` returns a `TStrongObjectPtr`.
+
+### [5 - 5]. TSoftObjectPtr
+
+It stores the **path** of an asset, not the object itself.\
+The asset may not be loaded yet, so you load it yourself when you need it.
+
+```cpp
+UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category=Building)
+TSoftObjectPtr<UStaticMesh> BaseMesh;
+```
+
+Source: part of the example code in [Referencing Assets - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/referencing-assets-in-unreal-engine?lang=en-US)
+
+## 6. Additional Notes
+
+### [6 - 1]. Thread Safety
+
+The official documentation describes the default smart pointers as single-threaded.\
+However, in the UE 5.8 engine source (`SharedPointerFwd.h`), the default is `ESPMode::ThreadSafe`.
+
+```cpp
+template< class ObjectType, ESPMode Mode = ESPMode::ThreadSafe > class TSharedRef;
+template< class ObjectType, ESPMode Mode = ESPMode::ThreadSafe > class TSharedPtr;
+template< class ObjectType, ESPMode Mode = ESPMode::ThreadSafe > class TWeakPtr;
+```
+
+What is safe here is the **reference count**.\
+You still need your own synchronization for the object's data, or when several threads modify the same pointer variable.
+
+### [6 - 2]. Function Parameters
+
+Passing a smart pointer by value changes the reference count on every copy.\
+If you do not need to share ownership, pass it by `const &`, as in `const TSharedRef<T>&`.
+
+## References
+
+- [Unreal Smart Pointer Library - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/smart-pointers-in-unreal-engine)
+- [Shared References - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-references-in-unreal-engine)
+- [Shared Pointers - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-pointers-in-unreal-engine)
+- [Weak Pointers - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/weak-pointers-in-unreal-engine)
+- [Object Pointers - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/object-pointers-in-unreal-engine)
+- [Unreal Object Handling - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/unreal-object-handling-in-unreal-engine)
+- [Referencing Assets - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/referencing-assets-in-unreal-engine)
+- [Unreal Engine 5 Migration Guide - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-migration-guide)
+- [Incremental Garbage Collection - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/incremental-garbage-collection-in-unreal-engine)

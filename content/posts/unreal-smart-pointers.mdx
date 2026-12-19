@@ -1,0 +1,402 @@
+---
+title: "언리얼 스마트 포인터: TSharedRef, TSharedPtr, TWeakPtr, TObjectPtr"
+date: 2026-12-19
+time: "14:00"
+summary: |-
+  AI를 활용하여 작성한 글
+  주제·개념 제시, 글 구성, 검토 및 수정 : 인간
+tags: [unreal, cpp]
+category: client/unreal
+history:
+  - { date: 2026-12-19, note: 첫 작성 }
+---
+
+## 전체 개요
+
+언리얼 스마트 포인터는 C++11 스마트 포인터를 언리얼 방식으로 구현한 라이브러리입니다.\
+일반 C++ 객체용과 언리얼 오브젝트(`UObject`)용이 나뉘어 있습니다.
+
+### 일반 C++ 객체용
+
+`TSharedPtr`은 null을 허용하는 nullable type입니다.\
+`TSharedRef`는 `TSharedPtr`에서 null을 허용하지 않는 non-nullable type입니다.\
+둘 다 객체를 함께 소유하고, 소유자 수를 세는 **참조 카운트**가 0이 되면 객체가 삭제됩니다.
+
+`TWeakPtr`은 객체를 소유하지 않고 지켜보기만 합니다.\
+약한 참조라서 객체 수명에 영향을 주지 않습니다.\
+그렇기 때문에 사용할 때마다 `TSharedPtr`로 변환하고, `IsValid()`로 객체가 유효한지 꼭 검사한 후 사용해야 합니다.
+
+| 구분 | `TSharedRef` | `TSharedPtr` | `TWeakPtr` |
+| --- | --- | --- | --- |
+| 소유 (객체 수명에 영향) | O | O | X |
+| null | 불가능 | 가능 | 가능 |
+| 객체 접근 | 바로 사용 | `IsValid()` 확인 후 사용 | `Pin()`으로 변환, `IsValid()` 확인 후 사용 |
+
+### 언리얼 오브젝트(UObject)용
+
+위의 세 가지는 `UObject`에 사용할 수 없습니다.\
+`UObject`는 참조 카운트가 아니라 가비지 컬렉션(GC)이 관리하므로 전용 포인터를 사용합니다.
+
+| 포인터 | 역할 |
+| --- | --- |
+| `TObjectPtr` | `UPROPERTY`와 함께 쓰는 멤버 변수 |
+| `TStrongObjectPtr` | `UObject`가 아닌 클래스에서 소유 |
+| `TWeakObjectPtr` | 소유하지 않고 지켜보기 |
+| `TSoftObjectPtr` | 필요할 때 로드할 에셋의 경로 |
+
+## 1. 참조 카운트
+
+### [1 - 1]. 객체를 언제 삭제할지 정하는 숫자
+
+참조 카운트는 **객체를 소유한 스마트 포인터의 개수**입니다.\
+소유자가 늘면 1 증가하고, 소유자가 사라지면 1 감소합니다.\
+0이 되는 순간 객체가 삭제되므로, 직접 `delete`를 부르지 않습니다.
+
+| 동작 | 참조 카운트 |
+| --- | --- |
+| `MakeShared`로 생성 | 1로 시작 |
+| `TSharedRef`, `TSharedPtr` 복사 | +1 |
+| 스코프를 벗어남, `Reset()`, 다른 객체 대입 | -1 |
+| `MoveTemp`로 이동 | 그대로 (소유권만 옮김) |
+| `TWeakPtr` 생성 | 그대로 (소유하지 않음) |
+
+```cpp
+TSharedRef<FMyObject> Ref = MakeShared<FMyObject>(); // 1
+{
+    TSharedPtr<FMyObject> Ptr = Ref; // 2 (소유자 추가)
+    TWeakPtr<FMyObject> Weak = Ptr;  // 2 (소유하지 않으므로 그대로)
+}                                    // 1 (Ptr이 스코프를 벗어남)
+```
+
+이후 `Ref`까지 스코프를 벗어나면 0이 되어 객체가 삭제됩니다.
+
+### [1 - 2]. 레퍼런스 컨트롤러
+
+참조 카운트는 **스마트 포인터마다 따로 관리하는 값이 아닙니다.**\
+원본 객체 하나에 참조 카운트 블록인 **레퍼런스 컨트롤러**가 하나 있고, 스마트 포인터들은 이 블록을 포인터로 함께 가리킵니다.
+
+```
+PtrA ──┐
+PtrB ──┼──▶ [ 레퍼런스 컨트롤러 ]  SharedReferenceCount = 3
+PtrC ──┘
+```
+
+스마트 포인터가 각자 숫자를 가지고 있다면, `PtrA`가 사라져도 `PtrB`와 `PtrC`의 숫자는 바뀌지 않습니다.\
+그러면 누가 마지막 소유자인지 알 수 없어, 객체를 언제 삭제할지 정할 수 없습니다.\
+같은 블록을 가리키고 있기 때문에, 여러 스마트 포인터가 원본 객체의 참조 카운트를 함께 관리할 수 있습니다.
+
+그래서 스마트 포인터는 포인터를 두 개 가지고 있습니다.
+
+| 스마트 포인터가 가진 포인터 | 가리키는 것 |
+| --- | --- |
+| 객체 포인터 | 원본 객체 |
+| 컨트롤러 포인터 | 참조 카운트 블록 |
+
+스마트 포인터를 복사하면 두 포인터가 복사되고, 블록의 카운트가 1 증가합니다.\
+컨트롤러는 카운트를 두 개 가지고 있습니다.
+
+| 카운트 | 세는 대상 | 0이 되면 |
+| --- | --- | --- |
+| `SharedReferenceCount` | `TSharedRef`, `TSharedPtr` | 객체 소멸 |
+| `WeakReferenceCount` | `TWeakPtr` (소유자가 있는 동안은 +1) | 컨트롤러 삭제 |
+
+객체가 삭제되어도 `TWeakPtr`이 남아 있으면 컨트롤러는 남아 있습니다.\
+그래서 `TWeakPtr`은 `SharedReferenceCount`를 보고 객체가 이미 삭제되었는지 알 수 있습니다.
+
+> 이미 스마트 포인터가 소유한 객체의 원시 포인터로 스마트 포인터를 또 만들면 안 됩니다.\
+> 컨트롤러가 두 개 생겨 카운트를 따로 세고, 객체를 두 번 삭제하게 됩니다.
+
+출처 : UE 5.8 엔진 소스 `SharedPointerInternals.h`의 `TReferenceControllerBase`
+
+## 2. TSharedRef
+
+### [2 - 1]. Non-nullable type (null이 될 수 없는 타입)
+
+`TSharedRef`는 non-nullable type으로, 항상 유효한 객체를 가리킵니다.\
+그래서 만들 때 반드시 객체가 필요하고, `IsValid()` 함수도 없습니다.
+
+```cpp
+// 새 노드에 쉐어드 레퍼런스를 생성합니다.
+TSharedRef<FMyObjectType> NewReference = MakeShared<FMyObjectType>();
+
+// 이들 중 어느 것도 컴파일되지 않습니다.
+TSharedRef<FMyObjectType> UnassignedReference;
+TSharedRef<FMyObjectType> NullAssignedReference = nullptr;
+```
+
+출처 : [쉐어드 레퍼런스 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-references-in-unreal-engine?lang=ko) 예제 코드 일부
+
+비울 수는 없지만, C++ 참조(`&`)와 달리 다른 객체로 바꿔 넣을 수는 있습니다.
+
+### [2 - 2]. MakeShared
+
+스마트 포인터를 만드는 방법은 두 가지입니다.\
+`new` 연산자로 직접 만든 객체를 넘겨서 스마트 포인터로 바꾸거나, `MakeShared` 함수로 객체 생성과 스마트 포인터 생성을 한 번에 진행합니다.
+
+```cpp
+// 1. new로 객체를 만들고, 그 객체를 넘겨서 스마트 포인터로 변환
+TSharedPtr<FMyObject> PtrA = MakeShareable(new FMyObject());
+
+// 2. MakeShared가 두 연산을 함께 진행
+TSharedPtr<FMyObject> PtrB = MakeShared<FMyObject>();
+```
+
+메모리 할당 횟수도 다릅니다.\
+객체뿐 아니라 참조 카운트를 담는 레퍼런스 컨트롤러도 메모리가 필요하기 때문입니다.
+
+| 방법 | 메모리 할당 |
+| --- | --- |
+| `MakeShareable(new T())` | 2번 (객체, 컨트롤러 따로) |
+| `MakeShared<T>()` | 1번 (객체와 컨트롤러를 한 블록에) |
+
+그래서 보통은 `MakeShared`를 사용합니다.
+
+## 3. TSharedPtr
+
+### [3 - 1]. Nullable type (null이 될 수 있는 타입)
+
+`TSharedPtr`은 nullable type으로, 비어 있을 수 있습니다.\
+나중에 객체를 넣거나 중간에 비워야 할 때 사용하고, 접근하기 전에 유효한지 확인합니다.
+
+```cpp
+TSharedPtr<FMyObject> Ptr;         // 비어 있음
+Ptr = MakeShared<FMyObject>();     // 참조 카운트 1
+TSharedPtr<FMyObject> Other = Ptr; // 참조 카운트 2
+
+if (Ptr.IsValid())
+{
+    Ptr->DoSomething();
+}
+
+Ptr.Reset();   // 참조 카운트 1
+Other.Reset(); // 참조 카운트 0 → 객체 삭제
+```
+
+### [3 - 2]. TSharedRef와 변환
+
+| 방향 | 방법 |
+| --- | --- |
+| `TSharedRef` → `TSharedPtr` | 그대로 대입 (항상 안전) |
+| `TSharedPtr` → `TSharedRef` | `ToSharedRef()` (비어 있으면 `check` 실패) |
+
+```cpp
+TSharedPtr<FMyObjectType> MySharedPointer = MySharedReference;
+
+// 잠재적인 어서트를 방지하려면 역참조하기 전에 쉐어드 포인터가 유효한지 확인하세요.
+if (MySharedPointer.IsValid())
+{
+    MySharedReference = MySharedPointer.ToSharedRef();
+}
+```
+
+출처 : [쉐어드 포인터 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-pointers-in-unreal-engine?lang=ko) 예제 코드 일부
+
+### [3 - 3]. 역참조와 접근
+
+일반 C++ 포인터처럼 `->`, `*`로 객체에 접근합니다.\
+비어 있을 수 있으므로 접근하기 전에 꼭 유효한지 검사합니다.\
+`if (Node)`는 `if (Node.IsValid())`와 같은 검사입니다.
+
+```cpp
+// 역참조 전에 노드가 유효한 오브젝트를 참조하는지 확인합니다.
+if (Node)
+{
+    // 다음 세 줄의 코드는 Node를 역참조하고 오브젝트에서 ListChildren을 호출합니다.
+    Node->ListChildren();
+    Node.Get()->ListChildren();
+    (*Node).ListChildren();
+}
+```
+
+출처 : [쉐어드 포인터 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-pointers-in-unreal-engine?lang=ko) 예제 코드 일부
+
+## 4. TWeakPtr
+
+### [4 - 1]. 소유하지 않는 참조
+
+`TWeakPtr`은 약한 참조로, 객체 수명에 영향을 주지 않습니다.\
+가리키던 객체가 이미 삭제되었을 수 있으므로 바로 접근할 수 없습니다.\
+사용할 때마다 아래 순서를 꼭 지켜야 합니다.
+
+1. `Pin()`으로 `TSharedPtr`로 변환한다.
+2. `IsValid()`로 객체가 유효한지 검사한다.
+3. 유효할 때만 객체를 사용한다.
+
+```cpp
+TSharedPtr<FMyObject> Ptr = MakeShared<FMyObject>();
+TWeakPtr<FMyObject> Weak = Ptr; // 소유 참조 카운트는 그대로 1
+
+TSharedPtr<FMyObject> Pinned = Weak.Pin();
+if (Pinned.IsValid())
+{
+    Pinned->DoSomething(); // Pinned가 있는 동안은 삭제되지 않음
+}
+
+Pinned.Reset();
+Ptr.Reset(); // 소유자가 모두 사라져 객체 삭제, 이후 Weak.Pin()은 빈 TSharedPtr을 반환
+```
+
+> `Weak.IsValid()`를 먼저 검사하기보다, `Pin()`으로 변환한 결과를 검사합니다.\
+> 멀티스레드에서는 두 호출 사이에 객체가 삭제될 수 있기 때문입니다.\
+> [공식 문서](https://dev.epicgames.com/documentation/unreal-engine/weak-pointers-in-unreal-engine?lang=ko)도 객체에 접근하기 위한 검사에는 `Pin()`을 권장합니다.
+
+### [4 - 2]. 순환 참조 끊기
+
+두 객체가 서로를 `TSharedPtr`로 가지면 참조 카운트가 0이 되지 않아 메모리 누수가 생깁니다.\
+한쪽을 `TWeakPtr`로 바꾸면 해결됩니다.
+
+```cpp
+struct FChild;
+
+struct FParent
+{
+    TSharedPtr<FChild> Child; // 부모는 자식을 소유
+};
+
+struct FChild
+{
+    TWeakPtr<FParent> Parent; // 자식은 부모를 지켜보기만 함
+};
+```
+
+## 5. UObject용 포인터: TObjectPtr 계열
+
+### [5 - 1]. 참조 카운트가 아니라 GC
+
+`UObject`는 참조 카운트가 0이 될 때가 아니라, **GC가 도달할 수 없을 때** 삭제됩니다.\
+GC는 루트에서 시작해 참조를 따라가며, 도달하지 못한 객체를 제거합니다.
+
+이 방식은 스마트 포인터와 달리 **순환 참조에도 안전합니다.**\
+두 객체가 서로를 참조하고 있어도, 루트에서 도달할 수 없으면 둘 다 제거됩니다.
+
+| 두 객체가 서로를 참조할 때 | 판단 기준 | 결과 |
+| --- | --- | --- |
+| `TSharedPtr` | 참조 카운트가 0인가 | 서로 1씩 남아 메모리 누수 |
+| `UPROPERTY` + `TObjectPtr` | 루트에서 도달 가능한가 | 도달할 수 없으면 둘 다 제거 |
+
+> `TStrongObjectPtr`은 예외입니다.\
+> 루트에서 도달할 수 없어도 객체를 지키므로, `UObject`끼리 서로를 `TStrongObjectPtr`로 가지면 제거되지 않습니다.
+
+`UObject`용 포인터는 GC로부터 객체를 지키는지에 따라 나뉩니다.
+
+| 포인터 | GC로부터 객체를 지킴 | 용도 | 비슷한 일반 포인터 |
+| --- | --- | --- | --- |
+| `TObjectPtr` | O (`UPROPERTY`일 때만) | `UCLASS`, `USTRUCT`의 멤버 변수 | `TSharedPtr` |
+| `TStrongObjectPtr` | O | `UObject`가 아닌 클래스에서 소유 | `TSharedPtr` |
+| `TWeakObjectPtr` | X | 소유하지 않고 지켜보기 | `TWeakPtr` |
+| `TSoftObjectPtr` | X | 필요할 때 로드할 에셋의 경로 | 없음 |
+
+### [5 - 2]. TObjectPtr와 TStrongObjectPtr
+
+`TObjectPtr`은 멤버 변수의 원시 포인터(`T*`)를 대신하는 타입입니다.\
+`TObjectPtr`만으로는 객체를 지키지 못하고, **`UPROPERTY()`를 꼭 붙여야** GC가 참조로 인식합니다.
+
+`UPROPERTY`를 쓸 수 없는 일반 C++ 클래스에서는 `TStrongObjectPtr`로 객체를 지킵니다.\
+생성과 소멸 비용이 크므로 꼭 필요한 곳에만 사용합니다.
+
+```cpp
+// UObject 클래스의 멤버
+UPROPERTY()
+TObjectPtr<UMyOtherObject> MyOtherObject;
+
+// UObject가 아닌 클래스의 멤버
+TStrongObjectPtr<UMyObject> MyObject;
+```
+
+출처 : [Object Pointers - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/object-pointers-in-unreal-engine?lang=ko) 예제 코드 일부
+
+### [5 - 3]. UPROPERTY 원시 포인터와 TObjectPtr의 차이
+
+```cpp
+UPROPERTY()
+UMyOtherObject* RawObject;            // 원시 포인터
+
+UPROPERTY()
+TObjectPtr<UMyOtherObject> ObjectPtr; // TObjectPtr
+```
+
+둘 다 `UPROPERTY()`가 붙어 있으므로 **GC가 참조로 인식하고 객체를 지켜 주는 것은 같습니다.**\
+차이는 `TObjectPtr`이 포인터에 접근하고 대입하는 순간을 엔진에 알려 줄 수 있다는 점입니다.
+
+| 구분 | `UPROPERTY` + `T*` | `UPROPERTY` + `TObjectPtr` |
+| --- | --- | --- |
+| GC로부터 객체를 지킴 | O | O |
+| 에디터: 접근 추적, 지연 로드 | X | O |
+| 증분 GC (Incremental GC) | 안전하지 않음 | 지원 |
+| 패키징한 게임의 성능 | 기준 | 원시 포인터와 같음 |
+
+- **접근 추적, 지연 로드**: 에디터 빌드에서 어떤 객체를 참조하는지 추적하고, 아직 로드되지 않은 객체는 실제로 접근할 때 로드할 수 있습니다.
+- **증분 GC**: GC 작업을 여러 프레임에 나눠서 하는 실험 단계 기능입니다. 작업 도중에 포인터가 바뀌면 GC가 놓칠 수 있는데, `TObjectPtr`은 대입하는 순간 객체를 "도달 가능"으로 표시합니다(write barrier). 원시 포인터는 이 표시가 없어 사용 중인 객체가 일찍 삭제될 수 있습니다.
+
+원시 포인터도 계속 사용할 수 있지만, Epic은 `UPROPERTY` 멤버 변수에 `TObjectPtr`을 권장합니다.\
+지역 변수와 함수 매개변수는 원시 포인터(`T*`)를 그대로 사용합니다.
+
+출처 : [UE5 마이그레이션 가이드](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-migration-guide?lang=ko), [Incremental Garbage Collection](https://dev.epicgames.com/documentation/unreal-engine/incremental-garbage-collection-in-unreal-engine?lang=ko), UE 5.8 엔진 소스 `ObjectPtr.h`
+
+### [5 - 4]. TWeakObjectPtr
+
+`TWeakPtr`처럼 객체의 수명에 영향을 주지 않고, 객체가 삭제되면 null로 취급됩니다.\
+그래서 사용할 때마다 유효한지 검사해야 합니다.
+
+```cpp
+TWeakObjectPtr<UMyObject> WeakObject = MyObject;
+
+// 게임 스레드: Get()으로 얻은 결과를 검사
+if (UMyObject* Object = WeakObject.Get())
+{
+    Object->DoSomething();
+}
+
+// 다른 스레드: Pin()으로 사용하는 동안 GC를 막음
+if (TStrongObjectPtr<UMyObject> StrongObject = WeakObject.Pin())
+{
+    StrongObject->DoSomething();
+}
+```
+
+`TWeakPtr`의 `Pin()`은 `TSharedPtr`을, `TWeakObjectPtr`의 `Pin()`은 `TStrongObjectPtr`을 반환합니다.
+
+### [5 - 5]. TSoftObjectPtr
+
+객체가 아니라 에셋의 **경로**를 저장합니다.\
+에셋이 아직 로드되지 않았을 수 있으므로, 필요할 때 직접 로드해서 사용합니다.
+
+```cpp
+UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category=Building)
+TSoftObjectPtr<UStaticMesh> BaseMesh;
+```
+
+출처 : [에셋 참조 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/referencing-assets-in-unreal-engine?lang=ko) 예제 코드 일부
+
+## 6. 추가
+
+### [6 - 1]. 스레드 안전성
+
+공식 문서는 기본 스마트 포인터를 싱글 스레드용으로 설명합니다.\
+하지만 UE 5.8 엔진 소스(`SharedPointerFwd.h`)에서는 기본값이 `ESPMode::ThreadSafe`입니다.
+
+```cpp
+template< class ObjectType, ESPMode Mode = ESPMode::ThreadSafe > class TSharedRef;
+template< class ObjectType, ESPMode Mode = ESPMode::ThreadSafe > class TSharedPtr;
+template< class ObjectType, ESPMode Mode = ESPMode::ThreadSafe > class TWeakPtr;
+```
+
+여기서 안전한 것은 **참조 카운트**입니다.\
+가리키는 객체의 데이터나, 같은 포인터 변수 하나를 여러 스레드에서 고치는 것은 직접 동기화해야 합니다.
+
+### [6 - 2]. 함수 매개변수
+
+스마트 포인터를 값으로 넘기면 복사할 때마다 참조 카운트가 바뀝니다.\
+소유권을 나눌 필요가 없다면 `const TSharedRef<T>&`처럼 `const &`로 넘깁니다.
+
+## 참고 자료
+
+- [언리얼 스마트 포인터 라이브러리 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/smart-pointers-in-unreal-engine?lang=ko)
+- [쉐어드 레퍼런스 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-references-in-unreal-engine?lang=ko)
+- [쉐어드 포인터 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/shared-pointers-in-unreal-engine?lang=ko)
+- [위크 포인터 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/weak-pointers-in-unreal-engine?lang=ko)
+- [Object Pointers - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/object-pointers-in-unreal-engine?lang=ko)
+- [언리얼 오브젝트 처리 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/unreal-object-handling-in-unreal-engine?lang=ko)
+- [에셋 참조 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/referencing-assets-in-unreal-engine?lang=ko)
+- [UE5 마이그레이션 가이드 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-migration-guide?lang=ko)
+- [Incremental Garbage Collection - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/incremental-garbage-collection-in-unreal-engine?lang=ko)
