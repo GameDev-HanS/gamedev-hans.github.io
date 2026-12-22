@@ -1,4 +1,5 @@
 import { Container } from "@/components/layout/container"
+import { BlogActivity } from "@/components/sections/blog-activity"
 import { BlogBrowser } from "@/components/sections/blog-browser"
 import { PageHeader } from "@/components/shared/page-header"
 import { pageMetadata } from "@/lib/metadata"
@@ -17,6 +18,7 @@ export default function BlogPage() {
     <Container className="flex flex-col gap-8 py-12">
       <PageHeader title="블로그" description="게임 개발 공부와 개발 과정, 일상 기록" />
       <BlogBrowser posts={getAllPosts()} current={[]} />
+      <BlogActivity />
     </Container>
   )
 }

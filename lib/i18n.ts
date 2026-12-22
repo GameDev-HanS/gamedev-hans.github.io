@@ -64,6 +64,16 @@ export const UI = {
       open: (alt: string) => (alt ? `${alt} — 크게 보기` : "이미지 크게 보기"),
       close: "닫기",
     },
+    // 블로그 활동 잔디
+    activity: {
+      title: "블로그 활동",
+      summary: (days: number) => `최근 6개월 · ${days}일 활동`,
+      day: (date: string, count: number) => (count ? `${date} · 활동 ${count}회` : `${date} · 활동 없음`),
+      month: (month: number) => `${month}월`,
+      weekdays: ["", "월", "", "수", "", "금", ""],
+      less: "적음",
+      more: "많음",
+    },
     // 플레이 게임 페이지 (v1.1.2)
     games: {
       title: "플레이 게임",
@@ -125,6 +135,17 @@ export const UI = {
     history: "History",
     toc: "Contents",
     updated: (date: string) => `Updated ${date}`,
+    activity: {
+      title: "Blog activity",
+      summary: (days: number) => `Last 6 months · ${days} active day${days === 1 ? "" : "s"}`,
+      day: (date: string, count: number) =>
+        count ? `${date} · ${count} update${count === 1 ? "" : "s"}` : `${date} · No activity`,
+      month: (month: number) =>
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1],
+      weekdays: ["", "Mon", "", "Wed", "", "Fri", ""],
+      less: "Less",
+      more: "More",
+    },
     imageZoom: {
       title: "Image",
       open: (alt: string) => (alt ? `${alt} — view larger` : "View larger image"),
