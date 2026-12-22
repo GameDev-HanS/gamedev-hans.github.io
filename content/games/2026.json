@@ -100,7 +100,6 @@
     "title": "팬텀 블레이드 제로",
     "titleEn": "Phantom Blade Zero",
     "platforms": ["PC (Steam)"],
-    "status": "playing",
     "playtime": 15.1,
     "startedAt": "2026-10-29",
     "trailer": "qgJBFa952mY"
@@ -124,11 +123,17 @@
     "trailer": "PW22jwFNxU8"
   },
   {
+    "slug": "maplestory",
+    "title": "메이플스토리",
+    "titleEn": "MapleStory",
+    "platforms": ["PC"],
+    "status": "playing"
+  },
+  {
     "slug": "league-of-legends",
     "title": "리그 오브 레전드",
     "titleEn": "League of Legends",
     "platforms": ["PC"],
-    "status": "playing",
     "trailer": "e3D7Fj1PsWk"
   },
   {
@@ -150,7 +155,6 @@
     "title": "카오스 제로 나이트메어",
     "titleEn": "Chaos Zero Nightmare",
     "platforms": ["PC", "모바일"],
-    "status": "playing",
     "trailer": "0nydDSWNwMA"
   },
   {
@@ -158,7 +162,6 @@
     "title": "승리의 여신: 니케",
     "titleEn": "Goddess of Victory: NIKKE",
     "platforms": ["PC", "모바일"],
-    "status": "playing",
     "trailer": "JjcR8wuWEC4"
   },
   {
