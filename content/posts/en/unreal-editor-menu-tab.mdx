@@ -1,0 +1,359 @@
+---
+title: "Custom Editor: Menu / Menu Entry Registration and Tabs"
+summary: |-
+  Written with the help of AI
+  Topic and concepts, structure, review and revisions : human
+history:
+  - { date: 2026-12-22, note: First published }
+---
+
+## Overview
+
+This post follows **how clicking a menu opens your own tab** in an editor plugin, through the flow of `StartupModule` and `ShutdownModule`.\
+The example is `HSEditorTool`, a UE 5.8 editor plugin.
+
+![The HS Editor menu added to the Unreal Editor menu bar and the HS Editor Tool tab opened from it, both outlined in red](/images/posts/unreal-editor-menu-tab/menu-and-tab.webp)
+
+This is the finished result. Clicking the entry in the `HS Editor` menu on the menu bar opens the `HS Editor Tool` tab.
+
+Every function for registering, opening and unregistering is in **one module file, `HSEditorTool.cpp`**.
+
+![Inside HSEditorTool.cpp: when the editor starts, StartupModule leads to RegisterTabs and RegisterMenus; on a menu click, OnOpenMainTabClicked leads to OnSpawnTab_Main; when the editor closes, ShutdownModule leads to UnregisterMenus and UnregisterTabs](/images/posts/unreal-editor-menu-tab/module-functions-en.webp)
+
+| When | Module function | Engine function it uses |
+| --- | --- | --- |
+| Editor starts | `StartupModule` | `RegisterStartupCallback` |
+| | `RegisterTabs` | `RegisterNomadTabSpawner` |
+| | `RegisterMenus` | `AddSubMenu`, `AddEntry` |
+| Menu click | `OnOpenMainTabClicked` | `TryInvokeTab` |
+| | `OnSpawnTab_Main` | `SNew(SDockTab)` |
+| Editor closes | `ShutdownModule` | `UnRegisterStartupCallback` |
+| | `UnregisterMenus` | `UnregisterOwner` |
+| | `UnregisterTabs` | `UnregisterNomadTabSpawner` |
+
+Only the widget shown inside the tab (`SHSEditorTool_MainTab`) is in a separate file.
+
+## 1. Why Register in the Module File
+
+At first, instead of using the module file, I created a manager class, `UHSEditorTool_EditorManager`, derived from `UGameInstanceSubsystem`, and tried to register the tab there.\
+The idea was to manage the editor tools in one place, but registration happened at the wrong time, so I removed the class and moved the code to the module file.
+
+### [1 - 1]. Comparing When Registration Happens
+
+Menus and tabs must exist for as long as the editor is open.\
+If you register them in a `UGameInstanceSubsystem`, however, they are available **only while playing**.
+
+![A timeline comparing the two: menus and tabs registered in the editor module are available from editor start to close, while those registered in a GameInstanceSubsystem are available only during the two play sessions](/images/posts/unreal-editor-menu-tab/register-timeline-en.webp)
+
+| | Editor module | `UGameInstanceSubsystem` |
+| --- | --- | --- |
+| Registered | Right after the module is loaded (`StartupModule`) | When play starts (`Initialize`) |
+| Unregistered | Before the module is unloaded (`ShutdownModule`) | When play ends (`Deinitialize`) |
+| Number of times | Once | On every play |
+| While not playing | Available | Not available |
+
+An editor module has the same lifetime as the editor, so it is a good place to pair one registration with one unregistration.
+
+### [1 - 2]. First Attempt: Registering in EditorManager
+
+This is the code of the `EditorManager` I made first.\
+Despite its name, its lifetime follows the `GameInstance`, not the editor.
+
+```cpp
+// Not recommended
+void UHSEditorTool_EditorManager::Initialize(FSubsystemCollectionBase& Collection)
+{
+    Super::Initialize(Collection);
+
+    FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
+        FName("HSEditorTool"),
+        FOnSpawnTab::CreateUObject(this, &UHSEditorTool_EditorManager::OnSpawnTab_Main));
+}
+```
+
+| Drawback | Reason |
+| --- | --- |
+| No menu or tab before playing | They are not registered yet |
+| Registration repeats on every play | `Initialize` is called each time |
+| If you forget to unregister, the tab cannot be opened after play ends | Only a registration bound to an object that is gone remains |
+| With several players, only the last registration remains | Registering the same tab ID removes and replaces the previous one |
+
+Source : `FGlobalTabmanager::RegisterNomadTabSpawner` in `TabManager.cpp`, UE 5.8 engine source
+
+If you need an object that manages data or features beyond menus and tabs, choose a place whose lifetime fits.
+
+| What you need | Where it belongs |
+| --- | --- |
+| Editor menu and tab registration | Editor module |
+| Data kept while the editor is open | `UEditorSubsystem` |
+| Data kept while the game is playing | `UGameInstanceSubsystem` |
+
+### [1 - 3]. Engine Modules Do the Same
+
+Modules that ship with the engine also register their menus and menu entries **in the module file**.\
+This is the code of `DataValidation`, a plugin that checks whether assets are valid.
+
+```cpp
+void FDataValidationModule::StartupModule()
+{
+    // ... omitted
+    if (!IsRunningCommandlet() && !IsRunningGame() && FSlateApplication::IsInitialized())
+    {
+        UToolMenus::Get()->RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FDataValidationModule::RegisterMenus));
+        // ... omitted
+    }
+}
+
+void FDataValidationModule::RegisterMenus()
+{
+    FToolMenuOwnerScoped OwnerScoped(this);
+
+    UToolMenu* Menu = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu.Tools");
+    FToolMenuSection& Section = Menu->AddSection("DataValidation", LOCTEXT("DataValidation", "Data Validation"));
+    Section.AddEntry(FToolMenuEntry::InitMenuEntry(
+        "ValidateData",
+        TAttribute<FText>::Create(&Menu_ValidateDataGetTitle),
+        LOCTEXT("ValidateDataTooltip", "Validates all user data in content directory."),
+        FSlateIcon(FAppStyle::GetAppStyleSetName(), "DeveloperTools.MenuIcon"),
+        FUIAction(FExecuteAction::CreateStatic(&FDataValidationModule::Menu_ValidateData))
+    ));
+    // ... omitted
+}
+
+void FDataValidationModule::ShutdownModule()
+{
+    // ... omitted
+    UToolMenus::UnregisterOwner(this);
+    // ... omitted
+}
+```
+
+Source : excerpt from `Engine/Plugins/Editor/DataValidation/Source/DataValidation/Private/DataValidationModule.cpp`, UE 5.8 engine source
+
+The order is the same as in `HSEditorTool`: schedule in `StartupModule`, add in `RegisterMenus`, and unregister in `ShutdownModule`.
+
+| | `HSEditorTool` | `DataValidation` |
+| --- | --- | --- |
+| Where it registers | Editor module cpp | Editor module cpp |
+| Menu location | New menu on the menu bar (`AddSubMenu`) | New section in the existing `Tools` menu (`AddSection`) |
+| On click | Opens a tab (`TryInvokeTab`) | Runs validation (registers no tab) |
+| Environment check | None | Skipped when running a commandlet or the game |
+| Menu cleanup | `UnregisterOwner(this)` | `UnregisterOwner(this)` |
+
+If you have a single tool, adding it to an existing menu as `DataValidation` does is enough. To group several tools, a menu of your own makes them easier to find.
+
+### [1 - 4]. Module Type
+
+This is editor-only code, so set the module type to `Editor` in the `.uplugin`.\
+`Editor` modules are not included in a packaged game.
+
+```json
+"Modules": [
+    {
+        "Name": "HSEditorTool",
+        "Type": "Editor",
+        "LoadingPhase": "Default"
+    }
+]
+```
+
+## 2. StartupModule: The Registration Flow
+
+`StartupModule` is called when the module is loaded. It **registers the tab right away and schedules the menu**.
+
+![StartupModule ① registers the tab with FGlobalTabmanager through RegisterTabs and ② schedules the menu registration function with UToolMenus; once the menu system is ready, ③ the engine calls RegisterMenus](/images/posts/unreal-editor-menu-tab/startup-flow-en.webp)
+
+```cpp
+void FHSEditorToolModule::StartupModule()
+{
+    RegisterTabs();
+
+    UToolMenus::RegisterStartupCallback(
+        FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FHSEditorToolModule::RegisterMenus));
+}
+```
+
+### [2 - 1]. RegisterTabs
+
+This is ① in the diagram. It does not create the tab right away. It registers **a tab ID and the function that creates the tab**.\
+The function is called later, when the tab is opened.
+
+```cpp
+namespace HSEditorTool
+{
+    static const FName MainTabId("HSEditorTool");
+}
+
+void FHSEditorToolModule::RegisterTabs()
+{
+    FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
+        HSEditorTool::MainTabId,
+        FOnSpawnTab::CreateRaw(this, &FHSEditorToolModule::OnSpawnTab_Main))
+        .SetDisplayName(LOCTEXT("MainTabTitle", "HS Editor Tool"));
+}
+```
+
+- **Tab ID**: It is used to register, open and unregister the tab, so keep it in a single constant.
+- **`CreateRaw`**: The module class is not a `UObject`, so `CreateUObject` cannot be used. `CreateRaw` does not know when the object is gone, so always unregister in `ShutdownModule`.
+- **Nomad tab**: A tab that is not tied to a particular editor window and can be docked anywhere.
+
+### [2 - 2]. RegisterStartupCallback
+
+This is ② in the diagram. The menu system may not be ready yet when `StartupModule` is called.\
+So instead of adding the menu right away, you ask for `RegisterMenus` to be called once it is ready.
+
+| State when called | Behavior |
+| --- | --- |
+| The menu system is ready | Runs immediately |
+| Not ready yet | Stored, then run after engine initialization (`PostEngineInit`) |
+
+Whenever you call it, the function runs at the right time, so you do not have to worry about module load order.
+
+Source : `UToolMenus::RegisterStartupCallback` in `ToolMenus.cpp`, UE 5.8 engine source
+
+### [2 - 3]. RegisterMenus
+
+This is ③ in the diagram. The engine calls this function once the menu system is ready.\
+The menu bar is named `LevelEditor.MainMenu`.\
+Get it with `ExtendMenu`, then use `AddSubMenu` to add a new menu next to `File` and `Edit`.
+
+```text
+LevelEditor.MainMenu (menu bar)
+ └─ AddSubMenu : HS Editor
+     └─ FindOrAddSection : Tools (section heading)
+         └─ AddEntry : HS Editor Tool (clickable entry)
+```
+
+```cpp
+void FHSEditorToolModule::RegisterMenus()
+{
+    FToolMenuOwnerScoped OwnerScoped(this);
+
+    UToolMenu* MenuBar = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu");
+    UToolMenu* HSEditorMenu = MenuBar->AddSubMenu(
+        this,
+        NAME_None,
+        TEXT("Menu_HSEditor"),
+        LOCTEXT("HSEditorMenu", "HS Editor"));
+
+    FToolMenuSection& Section = HSEditorMenu->FindOrAddSection("Tools", LOCTEXT("ToolsSection", "Tools"));
+    Section.AddEntry(FToolMenuEntry::InitMenuEntry(
+        TEXT("MenuEntry_OpenMainTab"),
+        LOCTEXT("OpenMainTabMenuEntry", "HS Editor Tool"),
+        LOCTEXT("OpenMainTabToolTip", "Open the HS Editor Tool tab"),
+        FSlateIcon(),
+        FUIAction(FExecuteAction::CreateRaw(this, &FHSEditorToolModule::OnOpenMainTabClicked))));
+}
+```
+
+The parameters of `InitMenuEntry`, in order:
+
+| Parameter | Meaning |
+| --- | --- |
+| Name (`FName`) | ID used to find the entry in code, not shown on screen |
+| Label (`FText`) | Text shown on screen |
+| Tooltip (`FText`) | Description shown on mouse hover |
+| Icon | No icon if left empty |
+| Action | Function to run when clicked |
+
+`FToolMenuOwnerScoped` on the first line marks who owns the menus.\
+Menus added while this object is alive are **marked as owned by this module**.\
+That way you do not have to find each entry when cleaning up. A single `UnregisterOwner(this)` removes them.
+
+## 3. On Menu Click: Opening the Tab
+
+After registration, clicking the menu calls two functions in the same module file, one after the other.
+
+### [3 - 1]. OnOpenMainTabClicked
+
+It opens the tab by its registered ID.
+
+```cpp
+void FHSEditorToolModule::OnOpenMainTabClicked()
+{
+    FGlobalTabmanager::Get()->TryInvokeTab(HSEditorTool::MainTabId);
+}
+```
+
+If the tab is already open, it shows that tab instead of creating a new one.\
+If not, it calls the registered spawn function (`OnSpawnTab_Main`) to create the tab.
+
+### [3 - 2]. OnSpawnTab_Main
+
+It creates and returns an `SDockTab` with your own widget inside.
+
+```cpp
+TSharedRef<SDockTab> FHSEditorToolModule::OnSpawnTab_Main(const FSpawnTabArgs& InSpawnTabArgs)
+{
+    return SNew(SDockTab)
+        .TabRole(ETabRole::NomadTab)
+        [
+            SNew(SHSEditorTool_MainTab)
+        ];
+}
+```
+
+## 4. ShutdownModule: The Cleanup Flow
+
+`ShutdownModule` is called before the module is unloaded. It unregisters everything registered in `StartupModule`.
+
+![ShutdownModule ① cancels the pending callback with UnRegisterStartupCallback, ② removes the menus through UnregisterMenus, and ③ unregisters the tab through UnregisterTabs](/images/posts/unreal-editor-menu-tab/shutdown-flow-en.webp)
+
+```cpp
+void FHSEditorToolModule::ShutdownModule()
+{
+    UToolMenus::UnRegisterStartupCallback(this); // Cancel the callback if it has not run yet
+
+    UnregisterMenus();
+    UnregisterTabs();
+}
+```
+
+### [4 - 1]. UnregisterMenus
+
+```cpp
+void FHSEditorToolModule::UnregisterMenus()
+{
+    UToolMenus::UnregisterOwner(this); // Remove the added menus
+}
+```
+
+### [4 - 2]. UnregisterTabs
+
+```cpp
+void FHSEditorToolModule::UnregisterTabs()
+{
+    // Slate may already be gone when the engine is shutting down
+    if (FSlateApplication::IsInitialized())
+    {
+        FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(HSEditorTool::MainTabId);
+    }
+}
+```
+
+### [4 - 3]. Pairing Registration and Cleanup
+
+| Register | Unregister |
+| --- | --- |
+| `RegisterStartupCallback` | `UnRegisterStartupCallback` |
+| `AddSubMenu`, `AddEntry` | `UnregisterOwner` |
+| `RegisterNomadTabSpawner` | `UnregisterNomadTabSpawner` |
+
+If a function bound with `CreateRaw` is called after the module is gone, it accesses invalid memory.\
+That is why it is important not to miss any of these.
+
+## Summary
+
+- Keeping the register, open and unregister functions in **one module file** lets you see the whole flow at a glance.
+- In `StartupModule`, register the tab right away and schedule the menu with `RegisterStartupCallback`.
+- In `ShutdownModule`, clean up the callback, the menus and the tab.
+- A `UGameInstanceSubsystem` exists only while playing, so it is not suited to registering editor menus and tabs.
+- The engine's `DataValidation` also registers and unregisters its menus in the module file.
+
+## References
+
+- [Slate Editor Window Quickstart - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/slate-editor-window-quickstart-guide-for-unreal-engine)
+- [UToolMenus - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Developer/ToolMenus/UToolMenus)
+- [UToolMenus::ExtendMenu - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Developer/ToolMenus/UToolMenus/ExtendMenu)
+- [FGlobalTabmanager::RegisterNomadTabSpawner - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Slate/FGlobalTabmanager/RegisterNomadTabSpawner)
+- UE 5.8 engine source: `DataValidationModule.cpp`, `ToolMenus.cpp`, `TabManager.cpp`

@@ -1,0 +1,363 @@
+---
+title: "Custom Editor 메뉴 / 메뉴 엔트리 등록 및 탭"
+date: 2026-12-22
+time: "20:43"
+summary: |-
+  AI를 활용하여 작성한 글
+  주제·개념 제시, 글 구성, 검토 및 수정 : 인간
+tags: [unreal, slate, cpp]
+category: client/unreal
+history:
+  - { date: 2026-12-22, note: 첫 작성 }
+---
+
+## 전체 개요
+
+에디터 플러그인에서 **메뉴를 누르면 직접 만든 탭이 열리는 과정**을 `StartupModule`과 `ShutdownModule`의 흐름으로 정리했습니다.\
+UE 5.8의 에디터 플러그인 `HSEditorTool`을 예제로 사용합니다.
+
+![언리얼 에디터 메뉴바에 추가한 HS Editor 메뉴와, 그 메뉴로 연 HS Editor Tool 탭을 빨간 테두리로 표시한 화면](/images/posts/unreal-editor-menu-tab/menu-and-tab.webp)
+
+완성된 모습입니다. 메뉴바의 `HS Editor` 메뉴에서 항목을 누르면 `HS Editor Tool` 탭이 열립니다.
+
+등록, 열기, 해제에 필요한 함수는 모두 **모듈 파일 `HSEditorTool.cpp` 하나**에 있습니다.
+
+![HSEditorTool.cpp 안에서 에디터 시작 때 StartupModule이 RegisterTabs와 RegisterMenus로, 메뉴 클릭 때 OnOpenMainTabClicked가 OnSpawnTab_Main으로, 에디터 종료 때 ShutdownModule이 UnregisterMenus와 UnregisterTabs로 이어지는 그림](/images/posts/unreal-editor-menu-tab/module-functions.webp)
+
+| 시점 | 모듈 함수 | 사용하는 엔진 함수 |
+| --- | --- | --- |
+| 에디터 시작 | `StartupModule` | `RegisterStartupCallback` |
+| | `RegisterTabs` | `RegisterNomadTabSpawner` |
+| | `RegisterMenus` | `AddSubMenu`, `AddEntry` |
+| 메뉴 클릭 | `OnOpenMainTabClicked` | `TryInvokeTab` |
+| | `OnSpawnTab_Main` | `SNew(SDockTab)` |
+| 에디터 종료 | `ShutdownModule` | `UnRegisterStartupCallback` |
+| | `UnregisterMenus` | `UnregisterOwner` |
+| | `UnregisterTabs` | `UnregisterNomadTabSpawner` |
+
+탭 안에 보이는 위젯(`SHSEditorTool_MainTab`)만 별도 파일에 만듭니다.
+
+## 1. 왜 모듈 파일에서 등록하는가
+
+처음에는 모듈 파일이 아니라, `UGameInstanceSubsystem`을 상속한 관리 클래스 `UHSEditorTool_EditorManager`를 만들어 탭을 등록하려고 했습니다.\
+에디터 도구를 한곳에서 관리하려는 의도였지만, 등록 시점이 맞지 않아 이 클래스를 지우고 모듈 파일로 옮겼습니다.
+
+### [1 - 1]. 등록 시점 비교
+
+메뉴와 탭은 에디터가 켜져 있는 동안 계속 있어야 합니다.\
+그런데 `UGameInstanceSubsystem`에서 등록하면 **플레이하는 동안에만** 쓸 수 있습니다.
+
+![에디터 모듈에 등록한 메뉴와 탭은 에디터 시작부터 종료까지 쓸 수 있고, GameInstanceSubsystem에 등록하면 플레이하는 두 구간에서만 쓸 수 있음을 비교한 타임라인](/images/posts/unreal-editor-menu-tab/register-timeline.webp)
+
+| 구분 | 에디터 모듈 | `UGameInstanceSubsystem` |
+| --- | --- | --- |
+| 등록 시점 | 모듈이 로드된 직후 (`StartupModule`) | 플레이를 시작할 때 (`Initialize`) |
+| 해제 시점 | 모듈이 내려가기 전 (`ShutdownModule`) | 플레이가 끝날 때 (`Deinitialize`) |
+| 등록 횟수 | 한 번 | 플레이할 때마다 |
+| 플레이하지 않을 때 | 사용 가능 | 사용할 수 없음 |
+
+에디터 모듈은 에디터와 수명이 같으므로, 등록과 해제를 한 번씩 짝지어 두기에 알맞습니다.
+
+### [1 - 2]. 처음 시도: EditorManager에서 등록
+
+처음에 만든 `EditorManager`의 코드입니다.\
+이름은 `EditorManager`이지만, 수명은 에디터가 아니라 `GameInstance`를 따라갑니다.
+
+```cpp
+// 좋지 않은 예
+void UHSEditorTool_EditorManager::Initialize(FSubsystemCollectionBase& Collection)
+{
+    Super::Initialize(Collection);
+
+    FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
+        FName("HSEditorTool"),
+        FOnSpawnTab::CreateUObject(this, &UHSEditorTool_EditorManager::OnSpawnTab_Main));
+}
+```
+
+| 단점 | 이유 |
+| --- | --- |
+| 플레이하기 전에는 메뉴와 탭이 없음 | 아직 등록되지 않음 |
+| 플레이할 때마다 등록을 반복 | `Initialize`가 매번 불림 |
+| 해제를 빠뜨리면 플레이가 끝난 뒤 탭을 열 수 없음 | 사라진 객체에 연결된 등록만 남음 |
+| 플레이어가 여러 명이면 마지막 등록만 남음 | 같은 탭 ID를 등록하면 이전 등록을 지우고 교체함 |
+
+출처 : UE 5.8 엔진 소스 `TabManager.cpp`의 `FGlobalTabmanager::RegisterNomadTabSpawner`
+
+메뉴와 탭 외에 데이터나 기능을 관리하는 객체가 필요하다면, 필요한 수명에 맞는 곳을 고릅니다.
+
+| 필요한 것 | 알맞은 곳 |
+| --- | --- |
+| 에디터 메뉴, 탭 등록 | 에디터 모듈 |
+| 에디터가 켜져 있는 동안 유지할 데이터 | `UEditorSubsystem` |
+| 게임을 플레이하는 동안 유지할 데이터 | `UGameInstanceSubsystem` |
+
+### [1 - 3]. 엔진 모듈도 같은 방식
+
+엔진에 포함된 모듈도 **모듈 파일에서** 메뉴와 메뉴 엔트리를 등록하고 있었습니다.\
+에셋이 올바른지 검사하는 플러그인 `DataValidation`의 코드입니다.
+
+```cpp
+void FDataValidationModule::StartupModule()
+{
+    // ... 생략
+    if (!IsRunningCommandlet() && !IsRunningGame() && FSlateApplication::IsInitialized())
+    {
+        UToolMenus::Get()->RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FDataValidationModule::RegisterMenus));
+        // ... 생략
+    }
+}
+
+void FDataValidationModule::RegisterMenus()
+{
+    FToolMenuOwnerScoped OwnerScoped(this);
+
+    UToolMenu* Menu = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu.Tools");
+    FToolMenuSection& Section = Menu->AddSection("DataValidation", LOCTEXT("DataValidation", "Data Validation"));
+    Section.AddEntry(FToolMenuEntry::InitMenuEntry(
+        "ValidateData",
+        TAttribute<FText>::Create(&Menu_ValidateDataGetTitle),
+        LOCTEXT("ValidateDataTooltip", "Validates all user data in content directory."),
+        FSlateIcon(FAppStyle::GetAppStyleSetName(), "DeveloperTools.MenuIcon"),
+        FUIAction(FExecuteAction::CreateStatic(&FDataValidationModule::Menu_ValidateData))
+    ));
+    // ... 생략
+}
+
+void FDataValidationModule::ShutdownModule()
+{
+    // ... 생략
+    UToolMenus::UnregisterOwner(this);
+    // ... 생략
+}
+```
+
+출처 : UE 5.8 엔진 소스 `Engine/Plugins/Editor/DataValidation/Source/DataValidation/Private/DataValidationModule.cpp` 일부
+
+`StartupModule`에서 예약하고, `RegisterMenus`에서 추가하고, `ShutdownModule`에서 해제하는 순서가 `HSEditorTool`과 같습니다.
+
+| 구분 | `HSEditorTool` | `DataValidation` |
+| --- | --- | --- |
+| 등록 위치 | 에디터 모듈의 cpp | 에디터 모듈의 cpp |
+| 메뉴 위치 | 메뉴바에 새 메뉴 (`AddSubMenu`) | 기존 `Tools` 메뉴에 섹션 추가 (`AddSection`) |
+| 눌렀을 때 | 탭 열기 (`TryInvokeTab`) | 검사 실행 (탭을 등록하지 않음) |
+| 실행 환경 확인 | 없음 | 커맨드렛, 게임 실행 중이면 건너뜀 |
+| 메뉴 해제 | `UnregisterOwner(this)` | `UnregisterOwner(this)` |
+
+도구가 하나뿐이라면 `DataValidation`처럼 기존 메뉴에 넣고, 여러 도구를 묶고 싶다면 새 메뉴를 만드는 편이 찾기 쉽습니다.
+
+### [1 - 4]. 모듈 타입
+
+에디터 전용 코드이므로 `.uplugin`의 모듈 타입은 `Editor`로 지정합니다.\
+`Editor` 모듈은 패키징한 게임에 포함되지 않습니다.
+
+```json
+"Modules": [
+    {
+        "Name": "HSEditorTool",
+        "Type": "Editor",
+        "LoadingPhase": "Default"
+    }
+]
+```
+
+## 2. StartupModule: 등록 흐름
+
+모듈이 로드되면 `StartupModule`이 불립니다. **탭은 바로 등록하고, 메뉴는 예약**합니다.
+
+![StartupModule이 ① RegisterTabs로 FGlobalTabmanager에 탭을 등록하고, ② UToolMenus에 메뉴 등록 함수를 예약하면, 메뉴 시스템이 준비된 뒤 ③ 엔진이 RegisterMenus를 부르는 흐름](/images/posts/unreal-editor-menu-tab/startup-flow.webp)
+
+```cpp
+void FHSEditorToolModule::StartupModule()
+{
+    RegisterTabs();
+
+    UToolMenus::RegisterStartupCallback(
+        FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FHSEditorToolModule::RegisterMenus));
+}
+```
+
+### [2 - 1]. RegisterTabs
+
+그림의 ①입니다. 탭을 바로 만들지 않고, **탭 ID와 탭을 만드는 함수**를 등록합니다.\
+함수는 나중에 탭을 열 때 불립니다.
+
+```cpp
+namespace HSEditorTool
+{
+    static const FName MainTabId("HSEditorTool");
+}
+
+void FHSEditorToolModule::RegisterTabs()
+{
+    FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
+        HSEditorTool::MainTabId,
+        FOnSpawnTab::CreateRaw(this, &FHSEditorToolModule::OnSpawnTab_Main))
+        .SetDisplayName(LOCTEXT("MainTabTitle", "HS Editor Tool"));
+}
+```
+
+- **탭 ID**: 등록, 열기, 해제에 모두 쓰이므로 상수 하나로 만듭니다.
+- **`CreateRaw`**: 모듈 클래스는 `UObject`가 아니므로 `CreateUObject`를 쓸 수 없습니다. `CreateRaw`는 객체가 사라져도 알지 못하므로 `ShutdownModule`에서 꼭 해제합니다.
+- **Nomad 탭**: 특정 에디터 창에 묶이지 않고 어디에나 붙일 수 있는 탭입니다.
+
+### [2 - 2]. RegisterStartupCallback
+
+그림의 ②입니다. `StartupModule`이 불릴 때는 메뉴 시스템이 아직 준비되지 않았을 수 있습니다.\
+그래서 메뉴를 바로 추가하지 않고, 준비되면 `RegisterMenus`를 불러 달라고 예약합니다.
+
+| 부른 시점의 상태 | 동작 |
+| --- | --- |
+| 메뉴 시스템이 준비됨 | 그 자리에서 바로 실행 |
+| 아직 준비되지 않음 | 저장해 두었다가 엔진 초기화가 끝난 뒤(`PostEngineInit`) 실행 |
+
+언제 부르더라도 알맞은 시점에 실행되므로, 모듈의 로드 순서를 신경 쓰지 않아도 됩니다.
+
+출처 : UE 5.8 엔진 소스 `ToolMenus.cpp`의 `UToolMenus::RegisterStartupCallback`
+
+### [2 - 3]. RegisterMenus
+
+그림의 ③입니다. 메뉴 시스템이 준비되면 엔진이 이 함수를 부릅니다.\
+메뉴바의 이름은 `LevelEditor.MainMenu`입니다.\
+`ExtendMenu`로 메뉴바를 가져오고, `AddSubMenu`로 `File`, `Edit` 옆에 새 메뉴를 추가합니다.
+
+```text
+LevelEditor.MainMenu (메뉴바)
+ └─ AddSubMenu : HS Editor
+     └─ FindOrAddSection : Tools (구분 제목)
+         └─ AddEntry : HS Editor Tool (누르는 항목)
+```
+
+```cpp
+void FHSEditorToolModule::RegisterMenus()
+{
+    FToolMenuOwnerScoped OwnerScoped(this);
+
+    UToolMenu* MenuBar = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu");
+    UToolMenu* HSEditorMenu = MenuBar->AddSubMenu(
+        this,
+        NAME_None,
+        TEXT("Menu_HSEditor"),
+        LOCTEXT("HSEditorMenu", "HS Editor"));
+
+    FToolMenuSection& Section = HSEditorMenu->FindOrAddSection("Tools", LOCTEXT("ToolsSection", "Tools"));
+    Section.AddEntry(FToolMenuEntry::InitMenuEntry(
+        TEXT("MenuEntry_OpenMainTab"),
+        LOCTEXT("OpenMainTabMenuEntry", "HS Editor Tool"),
+        LOCTEXT("OpenMainTabToolTip", "Open the HS Editor Tool tab"),
+        FSlateIcon(),
+        FUIAction(FExecuteAction::CreateRaw(this, &FHSEditorToolModule::OnOpenMainTabClicked))));
+}
+```
+
+`InitMenuEntry`의 매개변수는 순서대로 다음과 같습니다.
+
+| 매개변수 | 의미 |
+| --- | --- |
+| 이름 (`FName`) | 코드에서 항목을 찾는 ID, 화면에 보이지 않음 |
+| 라벨 (`FText`) | 화면에 보이는 글자 |
+| 툴팁 (`FText`) | 마우스를 올리면 보이는 설명 |
+| 아이콘 | 비워 두면 아이콘 없음 |
+| 액션 | 눌렀을 때 실행할 함수 |
+
+첫 줄의 `FToolMenuOwnerScoped`는 메뉴의 주인을 표시합니다.\
+이 객체가 살아 있는 동안 추가한 메뉴에는 **주인이 이 모듈이라는 표시**가 붙습니다.\
+덕분에 해제할 때 추가한 항목을 하나씩 찾지 않고, `UnregisterOwner(this)` 한 번으로 정리합니다.
+
+## 3. 메뉴를 눌렀을 때: 탭 열기
+
+등록이 끝난 뒤 메뉴를 누르면, 같은 모듈 파일의 두 함수가 이어서 불립니다.
+
+### [3 - 1]. OnOpenMainTabClicked
+
+등록해 둔 탭 ID로 탭을 엽니다.
+
+```cpp
+void FHSEditorToolModule::OnOpenMainTabClicked()
+{
+    FGlobalTabmanager::Get()->TryInvokeTab(HSEditorTool::MainTabId);
+}
+```
+
+탭이 이미 열려 있으면 새로 만들지 않고 그 탭을 보여 줍니다.\
+열려 있지 않으면 등록한 생성 함수(`OnSpawnTab_Main`)를 불러 탭을 만듭니다.
+
+### [3 - 2]. OnSpawnTab_Main
+
+`SDockTab`을 만들어 반환하고, 그 안에 직접 만든 위젯을 넣습니다.
+
+```cpp
+TSharedRef<SDockTab> FHSEditorToolModule::OnSpawnTab_Main(const FSpawnTabArgs& InSpawnTabArgs)
+{
+    return SNew(SDockTab)
+        .TabRole(ETabRole::NomadTab)
+        [
+            SNew(SHSEditorTool_MainTab)
+        ];
+}
+```
+
+## 4. ShutdownModule: 해제 흐름
+
+모듈이 내려가기 전에 `ShutdownModule`이 불립니다. `StartupModule`에서 등록한 것을 모두 해제합니다.
+
+![ShutdownModule이 ① UnRegisterStartupCallback으로 예약을 취소하고, ② UnregisterMenus로 메뉴를 제거하고, ③ UnregisterTabs로 탭 등록을 해제하는 흐름](/images/posts/unreal-editor-menu-tab/shutdown-flow.webp)
+
+```cpp
+void FHSEditorToolModule::ShutdownModule()
+{
+    UToolMenus::UnRegisterStartupCallback(this); // 아직 실행되지 않은 예약 취소
+
+    UnregisterMenus();
+    UnregisterTabs();
+}
+```
+
+### [4 - 1]. UnregisterMenus
+
+```cpp
+void FHSEditorToolModule::UnregisterMenus()
+{
+    UToolMenus::UnregisterOwner(this); // 추가한 메뉴 제거
+}
+```
+
+### [4 - 2]. UnregisterTabs
+
+```cpp
+void FHSEditorToolModule::UnregisterTabs()
+{
+    // 엔진이 종료될 때는 Slate가 먼저 정리되었을 수 있음
+    if (FSlateApplication::IsInitialized())
+    {
+        FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(HSEditorTool::MainTabId);
+    }
+}
+```
+
+### [4 - 3]. 등록과 해제의 짝
+
+| 등록 | 해제 |
+| --- | --- |
+| `RegisterStartupCallback` | `UnRegisterStartupCallback` |
+| `AddSubMenu`, `AddEntry` | `UnregisterOwner` |
+| `RegisterNomadTabSpawner` | `UnregisterNomadTabSpawner` |
+
+`CreateRaw`로 연결한 함수는 모듈이 사라진 뒤에 불리면 잘못된 메모리에 접근합니다.\
+그래서 해제를 빠뜨리지 않는 것이 중요합니다.
+
+## 정리
+
+- 등록, 열기, 해제 함수를 **모듈 파일 하나**에 모아 두면 흐름을 한눈에 볼 수 있습니다.
+- `StartupModule`에서 탭은 바로 등록하고, 메뉴는 `RegisterStartupCallback`으로 예약합니다.
+- `ShutdownModule`에서 예약, 메뉴, 탭을 모두 해제합니다.
+- `UGameInstanceSubsystem`은 플레이하는 동안에만 있으므로 에디터 메뉴와 탭을 등록하기에 맞지 않습니다.
+- 엔진의 `DataValidation`도 모듈 파일에서 메뉴를 등록하고 해제합니다.
+
+## 참고 자료
+
+- [Slate Editor Window Quickstart - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/slate-editor-window-quickstart-guide-for-unreal-engine)
+- [UToolMenus - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Developer/ToolMenus/UToolMenus)
+- [UToolMenus::ExtendMenu - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Developer/ToolMenus/UToolMenus/ExtendMenu)
+- [FGlobalTabmanager::RegisterNomadTabSpawner - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Slate/FGlobalTabmanager/RegisterNomadTabSpawner)
+- UE 5.8 엔진 소스 `DataValidationModule.cpp`, `ToolMenus.cpp`, `TabManager.cpp`
