@@ -58,6 +58,12 @@ export const UI = {
     history: "히스토리",
     toc: "목차",
     updated: (date: string) => `수정 ${date}`,
+    // 글 본문 이미지 크게 보기 (v1.2.2)
+    imageZoom: {
+      title: "이미지",
+      open: (alt: string) => (alt ? `${alt} — 크게 보기` : "이미지 크게 보기"),
+      close: "닫기",
+    },
     // 플레이 게임 페이지 (v1.1.2)
     games: {
       title: "플레이 게임",
@@ -119,6 +125,11 @@ export const UI = {
     history: "History",
     toc: "Contents",
     updated: (date: string) => `Updated ${date}`,
+    imageZoom: {
+      title: "Image",
+      open: (alt: string) => (alt ? `${alt} — view larger` : "View larger image"),
+      close: "Close",
+    },
     games: {
       title: "Games I've Played",
       description: "A log of the games I've played so far",
