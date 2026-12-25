@@ -1,0 +1,238 @@
+---
+title: "Unreal Animation Retargeting: IK Rig / IK Retargeter"
+summary: |-
+  Written with the help of AI
+  Topic, hands-on work, review and revisions : human
+history:
+  - { date: 2026-12-25, note: First published }
+---
+
+## Overview
+
+**Animation retargeting** transfers animation from one character to another that has a different skeleton.\
+This post covers how to move the animations of Quinn, the mannequin in the Third Person template, to Yura, an anime-style character that has no animations of her own such as running.
+
+![An animated image with Quinn the mannequin on the left and Yura on the right. At the same moments, both stand, run, jump, land and stop in the same way](/images/posts/unreal-animation-retargeting/quinn-yura-compare-en.webp)
+
+| Step | What you do | Assets you create (type) |
+| --- | --- | --- |
+| 1 | Define the pelvis and chains of each character | `IK_Quinn`, `IK_Yura` (IK Rig) |
+| 2 | Connect the chains of the two characters | `RTG_Quinn_to_Yura` (IK Retargeter) |
+| 3 | Match the base poses | |
+| 4 | Adjust for body differences | |
+| 5 | Export as animations or apply at runtime | `MF_Pistol_Jog_Fwd_Yura` (Animation Sequence)<br />`ABP_Yura` (Animation Blueprint) |
+
+- Environment : UE 5.8.4, Third Person template
+- Yura model : [Anime Girl For GASP - Fab](https://www.fab.com/listings/269c2bf5-faeb-49e0-b246-e824371939f4)
+
+## 1. Creating the IK Rigs
+
+### [1 - 1]. Why Start with an IK Rig
+
+The two characters have different bone names and different numbers of bones. For example, Quinn has 5 spine bones and Yura has 3.\
+So instead of pairing bones one by one, you pair **chains, which are groups of connected bones** such as the spine or the left arm.
+
+![IK_Quinn on the left and IK_Yura on the right each define a pelvis and chains such as Spine and LeftArm, and the IK Retargeter in the middle connects chains with the same name to transfer Quinn's motion to Yura](/images/posts/unreal-animation-retargeting/ik-rig-and-retargeter-en.webp)
+
+An IK Retargeter takes one IK Rig as the source and one as the target, so you need to create two IK Rigs first.
+
+Source : `SourceIKRigAsset` and `TargetIKRigAsset` in `IKRetargeter.h`, UE 5.8 engine source
+
+### [1 - 2]. Quinn: Automatic Setup
+
+1. Right-click `SKM_Quinn_Simple` and create `IK_Quinn` with `Create > IK Rig`.
+2. Click `Auto Create Retarget Chains` on the toolbar.
+3. Click `Auto Create IK`, then save.
+
+![The IK_Quinn editor. In the Hierarchy on the left, bones are labeled with chain names such as Pelvis, Spine, Neck and LeftArm, and Quinn stands in an A-pose on the right](/images/posts/unreal-animation-retargeting/ik-rig-quinn.webp)
+
+This creates the pelvis, 29 chains and 4 IK goals. The right column shows the chain each bone belongs to.
+
+### [1 - 3]. Yura: Why Automatic Setup Fails
+
+If you create `IK_Yura` from `SK_Yura` and click the same button, no chains are created and this notification appears.
+
+```text
+No matching skeletal template found. Characterization skipped.
+```
+
+**Yura's bone structure does not match the bones and chains that the IK Rig's automatic setup expects.**\
+Automatic setup compares bone names and their parents with templates built into the engine, and no template matches Yura's skeleton, which uses names like `J_Bip_C_Hips`.
+
+So I set the pelvis and chains directly, **using Unreal MCP and Claude**.\
+Unreal MCP is an experimental UE 5.8 plugin that lets AI operate the Unreal Editor.
+
+![The finished IK_Yura editor. In the Hierarchy on the left, J_Bip_C_Hips is set as Pelvis, three spine bones belong to Spine, and the neck and head belong to Neck and Head, while the skirt and hair bones have no chain. Yura stands in a T-pose on the right](/images/posts/unreal-animation-retargeting/ik-rig-yura.webp)
+
+This is the finished `IK_Yura`. Only the bones that move the body have chains, and bones such as the skirt and hair (`J_Sec_*`) are left empty.
+
+Source : `GenerateRetargetDefinitionFromMesh` in `IKRigAutoCharacterizer.cpp`, `IKRigEditorController.cpp`, `ModelContextProtocol.uplugin`, UE 5.8 engine source
+
+### [1 - 4]. Yura: Setting the Pelvis and Chains
+
+This is the work I gave to Claude. The steps are the same if you do it by hand in the editor.
+
+1. Right-click `J_Bip_C_Hips` and click `Set Pelvis`.
+2. Select all the bones in a row of the table below, right-click and choose `New Retarget Chain...`.
+3. Give the chain exactly the same name as in `IK_Quinn`. Chains with the same name are connected automatically in the next step.
+
+| Chain name | Bones to select |
+| --- | --- |
+| `Spine` | `J_Bip_C_Spine`, `J_Bip_C_Chest`, `J_Bip_C_UpperChest` |
+| `Neck` | `J_Bip_C_Neck` |
+| `Head` | `J_Bip_C_Head` |
+| `LeftClavicle` | `J_Bip_L_Shoulder` |
+| `LeftArm` | `J_Bip_L_UpperArm`, `J_Bip_L_LowerArm`, `J_Bip_L_Hand` |
+| `LeftLeg` | `J_Bip_L_UpperLeg`, `J_Bip_L_LowerLeg`, `J_Bip_L_Foot` |
+| `LeftFoot` | `J_Bip_L_ToeBase` |
+| `RightClavicle` | `J_Bip_R_Shoulder` |
+| `RightArm` | `J_Bip_R_UpperArm`, `J_Bip_R_LowerArm`, `J_Bip_R_Hand` |
+| `RightLeg` | `J_Bip_R_UpperLeg`, `J_Bip_R_LowerLeg`, `J_Bip_R_Foot` |
+| `RightFoot` | `J_Bip_R_ToeBase` |
+
+## 2. Creating the IK Retargeter
+
+### [2 - 1]. Connecting the Two IK Rigs
+
+1. Right-click `IK_Quinn` and create `RTG_Quinn_to_Yura` with `Create IK Retargeter`.
+2. In `Asset Settings`, set `Default Target IK Rig` to `IK_Yura`.
+3. In the `Op Stack` tab, click `Add Default Ops`.
+4. Select `FK Chains` and check that all 11 chains are connected to the chain with the same name.
+
+![The Op Stack and Details tabs of the retargeter. FK Chains is selected in the Op Stack on the left, and on the right 11 chains from Spine to RightFoot are connected to chains with the same name](/images/posts/unreal-animation-retargeting/retargeter-chains.webp)
+
+The **Op Stack** is an ordered list of the operations that transfer the motion.
+
+| Op | What it does |
+| --- | --- |
+| `Pelvis Motion` | Transfers the motion of the pelvis |
+| `FK Chains` | Transfers bone rotations chain by chain |
+
+### [2 - 2]. Preview Settings
+
+![The retargeter window with three red boxes. 1 is Preview Offset in Details on the right, 2 is the Asset Browser tab at the bottom left, and 3 is Yura running with her arms spread to the sides](/images/posts/unreal-animation-retargeting/preview-settings.webp)
+
+1. **`Preview Offset`** : Set the X of `Target Mesh Offset` to -100 and the X of `Source Mesh Offset` to 100 so the two characters do not overlap. This only moves them in the editor and does not affect the resulting animation.
+2. **`Asset Browser`** : Double-click an animation in this tab, not in the Content Browser, to play it on both characters.
+3. **Result** : The legs match well, but **Yura's arms spread out to the sides.**
+
+## 3. Matching the Base Poses
+
+### [3 - 1]. Why the Base Poses Must Match
+
+**Matching the base poses of the source and target IK Rigs makes the animation move the same way on both.**
+
+Retargeting transfers how far each bone moves from the base pose, so if the starting poses differ, that difference stays in the result.\
+Quinn, the source, is in an A-pose with the arms angled down, and Yura, the target, is in a T-pose with the arms held level, which is why Yura's arms were spread.
+
+![A comparison of the base poses. Before matching, Yura is in a T-pose and Quinn is in an A-pose. After matching, Yura's arms are angled down like Quinn's](/images/posts/unreal-animation-retargeting/retarget-pose-before-after-en.webp)
+
+The pose that retargeting uses as its reference is called the **Retarget Pose**.
+
+### [3 - 2]. Matching with Auto Align
+
+1. Click the `Running Retarget` button on the toolbar to switch to `Editing Retarget Pose`.
+2. In the `Hierarchy` tab, select `Target`. If you select `Source`, Quinn's pose changes instead.
+3. Open `Auto Align`, check that `Alignment Method` is `Direction`, and click `Align All Bones`.
+4. Click the same toolbar button to return to `Running Retarget`.
+
+![The Hierarchy tab of the retargeter. Target is selected over Source at the top, with the Reset, Auto Align and Create buttons below](/images/posts/unreal-animation-retargeting/auto-align-toolbar.webp)
+
+`Direction` aligns each bone with the direction of the matching bone on the other character.\
+Yura's mesh and skeleton do not change. Only the reference pose used by this retargeter changes.
+
+### [3 - 3]. Result
+
+![The same frame of the same animation. Before matching, Yura's right arm sticks out to the side. After matching, both hands are held in front of the body like Quinn's](/images/posts/unreal-animation-retargeting/jog-before-after-en.webp)
+
+## 4. Adjusting for Body Differences
+
+### [4 - 1]. Adjusting the Pelvis Height
+
+`Pelvis Motion` scales the motion by the ratio of the two characters' pelvis heights, so the default settings already account for the height difference.\
+To adjust it further, change `Scale Vertical`.
+
+![The retargeter with Scale Vertical set to 0.8. Red box 1 is Pelvis Motion in the Op Stack, 2 is Scale Vertical in Details, and 3 is Yura with her pelvis lowered and her feet sunk into the floor](/images/posts/unreal-animation-retargeting/pelvis-scale-vertical.webp)
+
+1. Select `Pelvis Motion` in the `Op Stack`.
+2. Change `Scale Vertical`. The default is 1, and the screenshot uses 0.8.
+3. The value multiplies the whole pelvis height, so **the pelvis drops and the feet sink into the floor.** Stay close to 1 and change it a little at a time.
+
+Source : `PelvisMotionOp.h`, `PelvisMotionOp.cpp`, UE 5.8 engine source
+
+### [4 - 2]. Adjusting How Much Each Chain Transfers
+
+![The retargeter with the Rotation Alpha of LeftArm set to 0. Red box 1 is FK Chains in the Op Stack, 2 is LeftArm in the chain list, 3 is Rotation Alpha, and 4 is Yura's left arm, frozen at a downward angle](/images/posts/unreal-animation-retargeting/fk-rotation-alpha.webp)
+
+1. Select `FK Chains` in the `Op Stack`.
+2. Pick the chain to adjust. The screenshot uses `LeftArm`.
+3. Change `Rotation Alpha`. At 1 (the default) all of the source rotation is transferred, and at 0 none of it is.
+4. At 0, **only the left arm freezes in the Retarget Pose**, and everything else keeps moving.
+
+Source : `RotationAlpha` in `FKChainsOp.h`, UE 5.8 engine source
+
+## 5. Using It in the Game
+
+| | Export as animations | Runtime retargeting |
+| --- | --- | --- |
+| Result | Animation assets made for Yura | No assets, computed every frame |
+| Runtime cost | Same as a regular animation | Both the source animation and the retargeting are computed |
+| When the source changes | You have to export again | Applied right away |
+| Good for | When you know which animations you will use | When you want to reuse the source character's Animation Blueprint as is |
+
+### [5 - 1]. Exporting as Animations
+
+Select an animation in the retargeter's `Asset Browser` tab and click `Export Selected Animations`.
+
+![The Export Animations window. The YuraAnimation folder under AnimationRetarget is selected and _Yura is entered in Suffix](/images/posts/unreal-animation-retargeting/export-window.webp)
+
+Entering `_Yura` in `Suffix` keeps the new name distinct from the original. The resulting `MF_Pistol_Jog_Fwd_Yura` is a regular animation asset that uses Yura's skeleton.
+
+By playing these exported assets in Yura's Animation Blueprint (`ABP_Yura`), you can build **a character that performs new motions**.
+
+### [5 - 2]. Runtime Retargeting
+
+This approach reuses the animation already playing in the existing character Blueprint.\
+When `ABP_Unarmed` in `BP_ThirdPersonCharacter` plays Quinn's animation, **`RetargetMesh` (Yura), attached as a child component, receives that pose every frame and moves with it.**
+
+```text
+BP_ThirdPersonCharacter
+└─ Mesh (Quinn, hidden)        ← ABP_Unarmed plays the animation
+   └─ RetargetMesh (Yura)      ← ABP_Yura retargets the parent's pose
+```
+
+In this case, connect a `Retarget Pose From Mesh` node in the `AnimGraph` of `ABP_Yura` instead of an animation asset.
+
+![The AnimGraph of ABP_Yura. The Retarget Pose From Mesh node is connected to Output Pose, and in Details on the right Retarget From is Parent Skeletal Mesh Component and IKRetargeter Asset is RTG_Quinn_to_Yura](/images/posts/unreal-animation-retargeting/anim-graph.webp)
+
+| Where | Setting | Value |
+| --- | --- | --- |
+| `Retarget Pose From Mesh` node | `Retarget From` | `Parent Skeletal Mesh Component` |
+| | `IKRetargeter Asset` | `RTG_Quinn_to_Yura` |
+| `RetargetMesh` (Yura) | `Skeletal Mesh Asset` | `SK_Yura` |
+| | `Anim Class` | `ABP_Yura` |
+| `Mesh` (Quinn) | `Visible` | Off |
+| | `Visibility Based Anim Tick Option` | `Always Tick Pose and Refresh Bones` |
+
+Without the last setting, the hidden Quinn's pose may not update, and Yura may not move correctly either. The official documentation also says to use this value when you hide the source character.
+
+If you change the mesh of `Mesh` to Yura, there is no parent mesh left to take the motion from.\
+Keep Quinn in `Mesh` and **add Yura as a child component**.
+
+The official documentation tells you to enable `Use Attached Parent`, but in UE 5.8 this option has been replaced by `Retarget From`.
+
+Source : `RetargetFrom` and `bUseAttachedParent_DEPRECATED` in `AnimNode_RetargetPoseFromMesh.h`, UE 5.8 engine source
+
+## Summary
+
+- An IK Rig defines the chains of a character, and an IK Retargeter connects the chains of two characters.
+- Retargeting transfers movement relative to the base pose, so matching the base poses has a large effect on the result.
+
+## References
+
+- [IK Rig Retargeting - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine)
+- [Auto Retargeting - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/auto-retargeting-in-unreal-engine)
+- [Retargeting Operation Stack (UE 5.8) - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/retargeting-operation-stack-in-unreal-engine-5-8)
+- [Runtime IK Retargeting - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/runtime-ik-retargeting-in-unreal-engine)
+- [Anime Girl For GASP (MUGI-hk) - Fab](https://www.fab.com/listings/269c2bf5-faeb-49e0-b246-e824371939f4)
+- UE 5.8 engine source `IKRetargeter.h`, `IKRigAutoCharacterizer.cpp`, `PelvisMotionOp.cpp`, `FKChainsOp.h`, `AnimNode_RetargetPoseFromMesh.h`
