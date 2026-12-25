@@ -1,0 +1,250 @@
+---
+title: "Unreal Inverse Kinematics: IK Rig Solver"
+summary: |-
+  Written with the help of AI
+  Topic, hands-on work, review and revisions : human
+history:
+  - { date: 2026-12-25, note: First published }
+---
+
+## Overview
+
+**IK** (Inverse Kinematics) sets the target position of a foot or hand first,\
+then calculates the angles of the joints in between so that it reaches the target.\
+This post covers how to place a character's feet on stair steps with an IK Rig **solver**.
+
+![An animated image of a character walking up and down stairs with 20 cm, 30 cm and 40 cm steps in turn. When the character stops midway, the feet rest on different steps and the front knee bends. Red and green lines show the sphere traces that look for the ground under each foot](/images/posts/unreal-ik-rig-stairs/stairs.webp)
+
+| Step | What you do | Assets you work on (type) |
+| --- | --- | --- |
+| 1 | Check IK with the template's Control Rig | `ABP_Unarmed` (Animation Blueprint)<br />`CR_Mannequin_FootIK` (Control Rig) |
+| 2 | Create a foot IK solver with IK Rig | The character's IK Rig |
+| 3 | Calculate the foot and pelvis offsets in the `EventGraph` | The character's Animation Blueprint |
+| 4 | Decide the `Output Pose` in the `AnimGraph` | The character's Animation Blueprint |
+
+- Environment : UE 5.8.4, Third Person template
+- Character model : [Anime Girl For GASP - Fab](https://www.fab.com/listings/269c2bf5-faeb-49e0-b246-e824371939f4). Names starting with `J_Bip_` in the images are bones of this model.
+
+## 1. Checking IK with the Control Rig Node in the Third Person Template
+
+### [1 - 1]. Turning Foot IK Off and On with the Control Rig Node
+
+The Third Person template already includes foot IK.\
+It is the `Control Rig` node in the `AnimGraph` of `ABP_Unarmed`,\
+and it runs a Control Rig asset called `CR_Mannequin_FootIK`.\
+Setting the node's `Alpha` to 0 turns foot IK off.
+
+![The AnimGraph of ABP_Unarmed. The pose passes through Main States and Slot, then a Control Rig node with Alpha set to 0.0, and reaches Output Pose. The inverted value of Is Falling is connected to Should Do IKTrace](/images/posts/unreal-ik-rig-stairs/control-rig-alpha.webp)
+
+![A comparison of the character standing on the same stairs. On the left, with foot IK off, both feet are at almost the same height and the back foot floats above the lower step. On the right, with foot IK on, the front knee bends and the feet rest on different steps](/images/posts/unreal-ik-rig-stairs/template-foot-ik.webp)
+
+| `Alpha` | Result |
+| --- | --- |
+| 0 | Both feet are at almost the same height, and the back foot floats above the lower step |
+| 1 | The front knee bends, and the feet rest on different steps |
+
+The mannequin's foot IK result also reaches the character through retargeting.\
+However, this correction is calculated from the mannequin's foot positions and leg lengths.\
+This time, I **calculate it directly from the character's own feet and legs**.
+
+### [1 - 2]. What CR_Mannequin_FootIK Does
+
+A **Control Rig** is an asset that defines how bones move as a node graph.\
+Reading the nodes of `CR_Mannequin_FootIK` shows the following steps.
+
+1. For each foot, it sweeps a sphere with a radius of 5 cm downward to find the ground height.\
+   It skips this while the character is in the air.
+2. It interpolates the result at a speed of 15 so that it changes smoothly.
+3. It moves the pelvis by the **lower value** of the two feet.
+4. It moves the foot goals and solves the legs with Full Body IK.
+
+This post rebuilds the same steps with IK Rig.\
+The sphere radius and interpolation speed also follow the template.
+
+Tracing below the feet to move the pelvis and feet is a technique that has been used for a long time.\
+A [2014 Unreal forum tutorial](https://forums.unrealengine.com/t/ik-fabrik-blueprint-tutorial-for-proper-foot-placement-with-capsule-collision/11927) also traces from the X and Y of the foot sockets\
+and moves the pelvis by an interpolated value.
+
+Source : `CR_Mannequin_FootIK` in the UE 5.8 Third Person template
+
+## 2. Building It with IK Rig - Foot IK Solver
+
+### [2 - 1]. What the IK Rig Handles
+
+You define two things in an IK Rig.
+
+| Name | Role |
+| --- | --- |
+| Goal | The position the foot should reach |
+| Solver | Calculates the thigh and knee angles needed to reach the goal |
+
+The IK Rig does not know where the ground is.
+
+### [2 - 2]. Adding Limb IK
+
+`Limb IK` is a solver that takes one start bone and one goal.\
+Because it takes only one goal, you create **one for each leg**.
+
+![The IK Rig editor with four red boxes. 1 is Add New Solver and two Limb IK solvers in the Solver Stack, 2 is the right thigh bone in the Hierarchy, 3 is the right foot bone, and 4 is the goal created under it](/images/posts/unreal-ik-rig-stairs/limb-ik-setup.webp)
+
+1. In the `Solver Stack`, click `Add New Solver > Limb IK`.
+2. With the solver selected, right-click the thigh bone and click `Set Start Bone on Selected Solver`.
+3. With the solver selected, right-click the foot bone and click `New IK Goal`.\
+   When a window asks about assigning the goal to a chain, click `Skip Goal`.
+4. Select the new goal and turn on `Expose Position` in `Details`.
+5. Do the same for the left leg.
+
+`Expose Position` creates a position pin on the `IK Rig` node in the Animation Blueprint.\
+If it is off, there is no pin to connect a value to in step 4 of this post.
+
+Source : [IK Rig Solvers - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-solvers-in-unreal-engine), [IK Rig Editor - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-in-unreal-engine), `IKRigLimbSolver.h`, UE 5.8 engine source
+
+**Preview after setting up Limb IK**
+
+![An animated image of dragging the foot goals in the IK Rig editor. Dragging the left foot goal up bends the knee forward as the foot rises, and then dragging the right foot goal bends the right knee forward too](/images/posts/unreal-ik-rig-stairs/drag-goals.webp)
+
+### [2 - 3]. Types of Solvers
+
+IK Rig in UE 5.8 has six solvers.
+
+| Solver | What it does | Typical use |
+| --- | --- | --- |
+| **`Limb IK`** (used in this post) | Fits one bone chain to one goal | Arms and legs |
+| `Full Body IK` | Moves the whole body together to fit several goals | Full body |
+| `Pole Solver` | Sets the direction a knee or elbow points | After `Limb IK` |
+| `Body Mover` | Moves and rotates the body based on the positions of several goals | Aligning the body to the ground |
+| `Stretch Limb` | Stretches or squashes a limb to reach its goal | Stretchy arms and legs |
+| `Set Transform` | Matches one bone to the position and rotation of a goal | Moving the pelvis |
+
+When you add several solvers, they run from top to bottom in the `Solver Stack`.
+
+Source : [IK Rig Solvers - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-solvers-in-unreal-engine), `IKRigStretchLimb.h`, UE 5.8 engine source
+
+## 3. EventGraph: Calculating the Foot and Pelvis Offsets
+
+### [3 - 1]. What the Event Handles and What Goes into a Function
+
+The offsets are calculated in the **`Event Blueprint Update Animation` event** of the `EventGraph`.\
+This event is called every frame, before the `AnimGraph` calculates the pose.
+
+**Only the part that finds the ground height for one foot is split into a function, `GetFootBoneOffset`.**\
+The left and right feet use the same calculation with different bone names, so one function is called twice.
+
+| Where | What it does | Result |
+| --- | --- | --- |
+| `Event Blueprint Update Animation` (event) | Calculates the offsets of the foot and pelvis bones | `FootOffsetL`, `FootOffsetR`, `PelvisOffset` |
+| `GetFootBoneOffset` (custom function) | Takes a bone name and calculates the ground height with a trace | `BoneOffset` |
+
+Source : `UpdateAnimation` in `AnimInstance.cpp`, `TickComponent` in `SkinnedMeshComponent.cpp`, UE 5.8 engine source
+
+### [3 - 2]. Creating the ABP Variables
+
+| Variable | Type | Meaning |
+| --- | --- | --- |
+| `FootOffsetL`, `FootOffsetR` | Float | How far to move each foot vertically |
+| `PelvisOffset` | Float | How far to move the pelvis vertically |
+| `IsFalling` | Boolean | Whether the character is in the air |
+| `FootBoneNameL` | Name | The name of the left foot bone |
+| `FootBoneNameR` | Name | The name of the right foot bone |
+
+### [3 - 3]. The GetFootBoneOffset Function
+
+This function **finds the Z offset of a socket bone from a reference point**.\
+The reference point is the height the character is standing at, and the Z offset is how much higher or lower the ground under the foot is.
+
+![The first part of the GetFootBoneOffset function. Sphere Center is made from the X and Y of Get Socket Location and the Z of Get World Location, and adding 50 and -50 to its Z gives the Start and End of Sphere Trace By Channel](/images/posts/unreal-ik-rig-stairs/trace-graph.webp)
+
+1. Make a center point, `SphereCenter`, from the X and Y of the foot bone and the Z of the mesh component. All three are World Space values.
+2. Sweep a sphere with a radius of 5 cm from 50 cm above the center point to 50 cm below it.\
+   The channel is `Visibility`.
+
+The reference height is not a Local Space value but **the World Z of the character's mesh component**.\
+So it does not change even when an animation lifts the foot.
+
+![The second part of the GetFootBoneOffset function. If the trace hits, Bone Offset is set to the Z of Impact Point minus Sphere Center. If not, it is set to 0. Then it is returned](/images/posts/unreal-ik-rig-stairs/offset-graph.webp)
+
+3. If the trace hits the ground, return the Z of `Impact Point` minus the center point. If not, return 0.
+
+Setting `Draw Debug Type` to `For One Frame` shows the trace while playing.
+
+### [3 - 4]. The Order of the Offset Calculation
+
+`Event Blueprint Update Animation` calculates in this order.
+
+![The EventGraph of the character's Animation Blueprint. Execution wires connect four sections from top to bottom: Get Is Falling, Left Foot Offset, Right Foot Offset and Pelvis Offset](/images/posts/unreal-ik-rig-stairs/event-graph.webp)
+
+1. **Check whether the character is in the air** : Connect `Try Get Pawn Owner`, `Get Movement Component` and `Is Falling` in order, and store the result in `IsFalling`.
+2. **Target value for each foot** : Call `GetFootBoneOffset` for each foot. If `IsFalling` is true, use 0.
+3. **Foot Offset** : Interpolate from the current value to the target value at a speed of 15 with `FInterp To`, and store the results in `FootOffsetL` and `FootOffsetR`.
+4. **Pelvis Offset** : Store the smaller of the two foot offsets (`Min`) in `PelvisOffset`.
+
+The pelvis follows the **lower foot**.\
+If the pelvis stayed where it was, the leg might not reach the lower step.\
+The other leg only has to bend its knee to take up the extra length.
+
+The Z offset of the socket bone is also interpolated with `FInterp To`, **so that IK is applied smoothly.**
+
+## 4. AnimGraph: Deciding the Output Pose
+
+### [4 - 1]. How the Pose Is Decided
+
+In the `AnimGraph`, the pose changes as it passes through each node and finally goes out through `Output Pose`.
+
+![The AnimGraph of the character's Animation Blueprint. Retarget Pose From Mesh, Transform (Modify) Bone, IK Rig and Output Pose are connected from left to right. Pelvis Offset goes into the pelvis Translation, and Foot Offset minus Pelvis Offset goes into the foot goal positions of the IK Rig](/images/posts/unreal-ik-rig-stairs/anim-graph.webp)
+
+1. **`Retarget Pose From Mesh`** : Transfers the mannequin's pose to the character. The feet do not match the stairs yet.
+2. **`Transform (Modify) Bone`** : Moves the pelvis by `PelvisOffset`. Both legs move with it.
+3. **`IK Rig`** : When the foot goals move to the height of the steps, the solver calculates the thigh and knee angles needed to reach them.
+4. **`Output Pose`** : The resulting pose is the final pose shown on screen.
+
+The pelvis moves first, and the feet are placed afterward.\
+In the reverse order, the feet you already placed would move again with the pelvis.
+
+### [4 - 2]. Node Settings
+
+| Node | Setting | Value |
+| --- | --- | --- |
+| `Transform (Modify) Bone` | `Bone to Modify` | The pelvis bone |
+| | `Translation Mode` | `Add to Existing` |
+| | `Translation Space` | `Component Space` |
+| | `Translation` | (0, 0, `PelvisOffset`) |
+| `IK Rig` | `Rig Definition Asset` | The IK Rig from step 2 |
+| | `Position Space` of the goals | `Additive` (default) |
+| | Position of the left foot goal | (0, 0, `FootOffsetL` - `PelvisOffset`) |
+| | Position of the right foot goal | (0, 0, `FootOffsetR` - `PelvisOffset`) |
+
+`Transform (Modify) Bone` works in component space, so space conversion nodes are added before and after it.
+
+Source : [Transform Bone - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-blueprint-transform-bone-in-unreal-engine), [IK Rig in Animation Blueprints - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-in-animation-blueprints-in-unreal-engine)
+
+### [4 - 3]. Why the Pelvis Moves Up Too
+
+When both feet move up, **the pelvis moves up with them.**\
+This keeps the pose looking natural.
+
+| Bone | Role |
+| --- | --- |
+| Root Bone | Usually at the character's feet. It carries the movement of root motion animations |
+| Pelvis Bone | The center of the body. The legs and spine connect to it |
+
+Only the height of the body should change while the character stays in place, so the pelvis bone is the one to move.
+
+Source : [Root Motion - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine)
+
+## Summary
+
+- The `EventGraph` calculates the foot and pelvis offsets, and the `AnimGraph` uses them to decide the `Output Pose`.
+- The IK Rig only bends the legs to fit the goals.
+- The Z offset of the socket bone has to be interpolated for IK to be applied smoothly.
+
+## References
+
+- `CR_Mannequin_FootIK` in the UE 5.8 Third Person template
+- [IK / FABRIK blueprint tutorial for proper foot placement (2014) - Unreal Engine Forums](https://forums.unrealengine.com/t/ik-fabrik-blueprint-tutorial-for-proper-foot-placement-with-capsule-collision/11927)
+- [IK Rig Editor - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-in-unreal-engine)
+- [IK Rig Solvers - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-solvers-in-unreal-engine)
+- [IK Rig in Animation Blueprints - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-in-animation-blueprints-in-unreal-engine)
+- [Transform Bone - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-blueprint-transform-bone-in-unreal-engine)
+- [Root Motion - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine)
+- [Anime Girl For GASP (MUGI-hk) - Fab](https://www.fab.com/listings/269c2bf5-faeb-49e0-b246-e824371939f4)
+- `IKRigLimbSolver.h`, `IKRigStretchLimb.h`, `IKRigProcessor.cpp`, `AnimInstance.cpp`, `SkinnedMeshComponent.cpp`, UE 5.8 engine source

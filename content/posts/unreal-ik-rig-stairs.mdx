@@ -1,0 +1,254 @@
+---
+title: "언리얼 Inverse Kinematic : IK Rig Solver"
+date: 2026-12-25
+time: "22:30"
+summary: |-
+  AI를 활용하여 작성한 글
+  주제 제시, 실습, 검토 및 수정 : 인간
+tags: [unreal, animation]
+category: client/unreal
+history:
+  - { date: 2026-12-25, note: 첫 작성 }
+---
+
+## 전체 개요
+
+**IK**(Inverse Kinematics)는 발이나 손의 목표 위치를 먼저 정하고,\
+거기에 닿도록 중간 관절의 각도를 계산하는 방식입니다.\
+IK Rig의 **솔버**(Solver)로 캐릭터의 두 발을 계단의 디딤판에 맞추는 과정을 정리했습니다.
+
+![캐릭터가 단 높이 20cm, 30cm, 40cm 계단을 차례로 오르내리는 움직이는 이미지. 중간에 멈추면 두 발이 서로 다른 디딤판에 놓이고 앞 무릎이 굽음. 두 발에는 바닥을 찾는 구체 트레이스가 빨간색과 초록색 선으로 표시됨](/images/posts/unreal-ik-rig-stairs/stairs.webp)
+
+| 순서 | 하는 일 | 작업하는 에셋 (종류) |
+| --- | --- | --- |
+| 1 | 템플릿의 Control Rig로 IK 확인 | `ABP_Unarmed` (Animation Blueprint)<br />`CR_Mannequin_FootIK` (Control Rig) |
+| 2 | IK Rig로 Foot IK Solver 만들기 | 캐릭터의 IK Rig |
+| 3 | `EventGraph`에서 발과 골반의 오프셋 계산 | 캐릭터의 Animation Blueprint |
+| 4 | `AnimGraph`에서 `Output Pose` 결정 | 캐릭터의 Animation Blueprint |
+
+- 환경 : UE 5.8.4, Third Person 템플릿
+- 캐릭터 모델 : [Anime Girl For GASP - Fab](https://www.fab.com/listings/269c2bf5-faeb-49e0-b246-e824371939f4). 사진에서 `J_Bip_`로 시작하는 이름은 이 모델의 뼈입니다.
+
+## 1. Third Person Template에서의 Control Rig 에셋 노드를 활용한 IK 확인
+
+### [1 - 1]. Control Rig 노드로 발 IK 끄고 켜기
+
+Third Person 템플릿에는 이미 발 IK가 들어 있습니다.\
+`ABP_Unarmed`의 `AnimGraph`에 있는 `Control Rig` 노드이고,\
+Control Rig 에셋인 `CR_Mannequin_FootIK`를 실행합니다.\
+이 노드의 `Alpha`를 0으로 바꾸면 발 IK가 꺼집니다.
+
+![ABP_Unarmed의 AnimGraph. Main States와 Slot을 지난 포즈가 Alpha가 0.0인 Control Rig 노드를 거쳐 Output Pose로 이어지고, Should Do IKTrace에는 Is Falling을 NOT으로 뒤집은 값이 연결된 화면](/images/posts/unreal-ik-rig-stairs/control-rig-alpha.webp)
+
+![같은 계단에 선 캐릭터 비교. 발 IK를 끈 왼쪽은 두 발의 높이가 거의 같아 뒷발이 아랫단 위에 떠 있고, 켠 오른쪽은 앞 무릎을 굽혀 두 발이 서로 다른 단에 놓인 화면](/images/posts/unreal-ik-rig-stairs/template-foot-ik.webp)
+
+| `Alpha` | 결과 |
+| --- | --- |
+| 0 | 두 발의 높이가 거의 같고, 뒷발이 아랫단 위에 떠 있음 |
+| 1 | 앞 무릎이 굽고, 두 발이 서로 다른 단에 놓임 |
+
+템플릿 마네킹의 발 IK 결과가 리타게팅을 거쳐 캐릭터에게도 전달됩니다.\
+다만 이 보정은 마네킹의 발 위치와 다리 길이로 계산한 것입니다.\
+이번에는 **캐릭터의 발과 다리로 직접 계산**합니다.
+
+### [1 - 2]. CR_Mannequin_FootIK가 하는 일
+
+**Control Rig**는 뼈를 움직이는 규칙을 노드 그래프로 만드는 에셋입니다.\
+`CR_Mannequin_FootIK`의 노드를 읽어 보면 순서는 다음과 같습니다.
+
+1. 발마다 반지름 5cm 구체를 위에서 아래로 쏘아 바닥 높이를 구합니다.\
+   공중에서는 쏘지 않습니다.
+2. 구한 값을 속도 15로 보간해 부드럽게 바꿉니다.
+3. 두 발 중 **더 낮은 값**만큼 골반을 옮깁니다.
+4. 발 목표를 옮기고 Full Body IK로 다리를 계산합니다.
+
+이 글은 같은 순서를 IK Rig로 옮겨 만든 것입니다.\
+구체의 반지름과 보간 속도도 템플릿의 값을 따랐습니다.
+
+발 아래로 트레이스를 쏘아 골반과 발을 옮기는 방식은 오래전부터 쓰였습니다.\
+2014년의 [언리얼 포럼 튜토리얼](https://forums.unrealengine.com/t/ik-fabrik-blueprint-tutorial-for-proper-foot-placement-with-capsule-collision/11927)도 발 소켓의 X, Y에서 트레이스를 쏘고,\
+보간한 값으로 골반을 옮깁니다.
+
+출처 : UE 5.8 Third Person 템플릿의 `CR_Mannequin_FootIK`
+
+## 2. IK Rig 활용 구현하기 - Foot IK Solver
+
+### [2 - 1]. IK Rig가 맡는 일
+
+IK Rig에서는 두 가지를 정합니다.
+
+| 이름 | 하는 일 |
+| --- | --- |
+| 목표 (Goal) | 발이 가야 할 위치 |
+| 솔버 (Solver) | 목표에 닿도록 허벅지와 무릎의 각도를 계산 |
+
+IK Rig는 바닥이 어디인지 모릅니다.
+
+### [2 - 2]. Limb IK 추가하기
+
+`Limb IK`는 시작 뼈 하나와 목표 하나를 받는 솔버입니다.\
+목표를 하나만 받으므로 **다리마다 하나씩** 만듭니다.
+
+![IK Rig 에디터에 빨간 상자로 네 곳을 표시한 화면. 1번은 Solver Stack의 Add New Solver와 Limb IK 두 개, 2번은 Hierarchy의 오른쪽 허벅지 뼈, 3번은 오른발 뼈, 4번은 그 아래에 만들어진 목표](/images/posts/unreal-ik-rig-stairs/limb-ik-setup.webp)
+
+1. `Solver Stack`에서 `Add New Solver > Limb IK`를 누릅니다.
+2. 솔버를 선택한 채 허벅지 뼈를 우클릭하고 `Set Start Bone on Selected Solver`를 누릅니다.
+3. 솔버를 선택한 채 발 뼈를 우클릭하고 `New IK Goal`을 누릅니다.\
+   체인 연결을 묻는 창에서는 `Skip Goal`을 누릅니다.
+4. 만들어진 목표를 선택하고 `Details`에서 `Expose Position`을 켭니다.
+5. 왼쪽 다리도 똑같이 만듭니다.
+
+`Expose Position`은 애니메이션 블루프린트의 `IK Rig` 노드에 위치 핀을 만드는 설정입니다.\
+꺼져 있으면 4번에서 값을 넣을 핀이 없습니다.
+
+출처 : [IK Rig Solvers - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-solvers-in-unreal-engine), [IK Rig Editor - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-in-unreal-engine), UE 5.8 엔진 소스 `IKRigLimbSolver.h`
+
+**Limb IK 설정 후 미리보기**
+
+![IK Rig 에디터에서 발 목표를 끄는 움직이는 이미지. 왼발 목표를 위로 끌면 무릎이 앞으로 굽어 올라가고, 이어서 오른발 목표를 끌면 오른쪽 무릎도 앞으로 굽음](/images/posts/unreal-ik-rig-stairs/drag-goals.webp)
+
+### [2 - 3]. Solver 종류
+
+UE 5.8의 IK Rig에는 솔버가 여섯 가지 있습니다.
+
+| 솔버 | 하는 일 | 주로 쓰는 곳 |
+| --- | --- | --- |
+| **`Limb IK`** (이 글에서 사용) | 뼈 체인 하나를 목표 하나에 맞춤 | 팔, 다리 |
+| `Full Body IK` | 여러 목표에 맞춰 몸 전체를 함께 움직임 | 전신 |
+| `Pole Solver` | 무릎이나 팔꿈치가 향하는 방향을 정함 | `Limb IK` 다음 |
+| `Body Mover` | 여러 목표의 위치에 맞춰 몸통을 옮기고 돌림 | 지면에 몸 맞추기 |
+| `Stretch Limb` | 목표에 닿도록 팔다리를 늘리거나 줄임 | 늘어나는 팔, 다리 |
+| `Set Transform` | 뼈 하나를 목표의 위치와 회전에 맞춤 | 골반 옮기기 |
+
+솔버를 여러 개 넣으면 `Solver Stack`의 위에서 아래 순서로 실행됩니다.
+
+출처 : [IK Rig Solvers - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-solvers-in-unreal-engine), UE 5.8 엔진 소스 `IKRigStretchLimb.h`
+
+## 3. EventGraph: 발과 골반의 오프셋 계산
+
+### [3 - 1]. 이벤트에서 처리하는 일과 함수로 나눈 일
+
+오프셋 계산은 `EventGraph`의 **`Event Blueprint Update Animation` 이벤트**에서 처리합니다.\
+매 프레임 호출되는 이벤트이고, `AnimGraph`가 포즈를 계산하기 전에 실행됩니다.
+
+그중 **발 하나의 바닥 높이를 구하는 부분만 `GetFootBoneOffset` 함수로 나누었습니다.**\
+왼발과 오른발은 뼈 이름만 다르고 계산이 같아서, 함수 하나를 두 번 호출합니다.
+
+| 위치 | 하는 일 | 결과 |
+| --- | --- | --- |
+| `Event Blueprint Update Animation` (이벤트) | 발, 골반 뼈의 Offset 계산 | `FootOffsetL`, `FootOffsetR`, `PelvisOffset` |
+| `GetFootBoneOffset` (커스텀 함수) | 뼈 이름을 받아 트레이스로 바닥 높이를 계산 | `BoneOffset` |
+
+출처 : UE 5.8 엔진 소스 `AnimInstance.cpp`의 `UpdateAnimation`, `SkinnedMeshComponent.cpp`의 `TickComponent`
+
+### [3 - 2]. ABP 변수 만들기
+
+| 변수 | 타입 | 뜻 |
+| --- | --- | --- |
+| `FootOffsetL`, `FootOffsetR` | Float | 발마다 옮길 높이 |
+| `PelvisOffset` | Float | 골반을 옮길 높이 |
+| `IsFalling` | Boolean | 공중에 있는지 |
+| `FootBoneNameL` | Name | 왼발 뼈의 이름 |
+| `FootBoneNameR` | Name | 오른발 뼈의 이름 |
+
+### [3 - 3]. GetFootBoneOffset 함수
+
+**기준점으로부터 소켓 본의 Z Offset을 구하는 함수**입니다.\
+기준점은 캐릭터가 서 있는 높이이고, Z Offset은 발 아래의 바닥이 그보다 얼마나 높거나 낮은지를 뜻합니다.
+
+![GetFootBoneOffset 함수의 앞부분. Get Socket Location의 X, Y와 Get World Location의 Z로 Sphere Center를 만들고, 거기에 Z 50과 -50을 더한 값을 Sphere Trace By Channel의 Start와 End에 연결한 화면](/images/posts/unreal-ik-rig-stairs/trace-graph.webp)
+
+1. 발 뼈의 X, Y와 메시 컴포넌트의 Z로 중심점 `SphereCenter`를 만듭니다. 셋 다 World Space 값입니다.
+2. 중심점의 50cm 위에서 50cm 아래까지 반지름 5cm 구체를 쏩니다.\
+   채널은 `Visibility`입니다.
+
+기준 높이는 Local Space 값이 아니라, **캐릭터 메시 컴포넌트의 World Z 값**입니다.\
+그래서 애니메이션으로 발을 들어 올려도 기준 높이는 바뀌지 않습니다.
+
+![GetFootBoneOffset 함수의 뒷부분. 트레이스가 맞으면 Impact Point에서 Sphere Center를 뺀 Z를, 맞지 않으면 0을 Bone Offset에 넣어 돌려주는 화면](/images/posts/unreal-ik-rig-stairs/offset-graph.webp)
+
+3. 바닥에 맞으면 `Impact Point`에서 중심점을 뺀 Z를, 맞지 않으면 0을 돌려줍니다.
+
+`Draw Debug Type`을 `For One Frame`으로 두면 플레이 중에 트레이스가 보입니다.
+
+### [3 - 4]. 오프셋을 계산하는 순서
+
+`Event Blueprint Update Animation`은 다음 순서로 계산합니다.
+
+![캐릭터 Animation Blueprint의 EventGraph. Get Is Falling, Left Foot Offset, Right Foot Offset, Pelvis Offset 네 부분이 위에서 아래로 실행 선으로 이어진 화면](/images/posts/unreal-ik-rig-stairs/event-graph.webp)
+
+1. **공중인지 확인** : `Try Get Pawn Owner`, `Get Movement Component`, `Is Falling`을 차례로 연결해 `IsFalling`에 저장합니다.
+2. **발의 목표값** : 발마다 `GetFootBoneOffset`을 호출합니다. `IsFalling`이면 0을 사용합니다.
+3. **Foot Offset** : `FInterp To`로 현재 값에서 목표값까지 속도 15로 보간해 `FootOffsetL`, `FootOffsetR`에 저장합니다.
+4. **Pelvis Offset** : 두 Foot Offset 중 작은 값(`Min`)을 `PelvisOffset`에 저장합니다.
+
+골반은 **더 낮은 발**에 맞춥니다.\
+골반을 그대로 두면 아랫단까지 다리가 닿지 않을 수 있기 때문입니다.\
+반대쪽 다리는 남는 길이만큼 무릎을 굽히면 됩니다.
+
+소켓 본의 Z Offset도 `FInterp To`로 보간해, **IK가 부드럽게 적용되도록 수정했습니다.**
+
+## 4. AnimGraph: Output Pose 결정
+
+### [4 - 1]. 포즈가 결정되는 순서
+
+`AnimGraph`에서는 포즈가 노드를 하나씩 지나며 바뀌고, 마지막에 `Output Pose`로 나갑니다.
+
+![캐릭터 Animation Blueprint의 AnimGraph. Retarget Pose From Mesh, Transform (Modify) Bone, IK Rig, Output Pose가 왼쪽부터 이어지고, Pelvis Offset은 골반의 Translation에, Foot Offset에서 Pelvis Offset을 뺀 값은 IK Rig의 발 목표 위치에 연결된 화면](/images/posts/unreal-ik-rig-stairs/anim-graph.webp)
+
+1. **`Retarget Pose From Mesh`** : 마네킹의 포즈를 캐릭터에게 옮깁니다. 아직 두 발의 높이가 계단과 맞지 않습니다.
+2. **`Transform (Modify) Bone`** : 골반을 `PelvisOffset`만큼 옮깁니다. 두 다리도 함께 움직입니다.
+3. **`IK Rig`** : 발 목표를 디딤판 높이로 옮기면, 솔버가 거기에 닿도록 허벅지와 무릎의 각도를 계산합니다.
+4. **`Output Pose`** : 이렇게 만들어진 포즈가 화면에 보이는 최종 포즈가 됩니다.
+
+골반을 먼저 옮기고 발을 나중에 맞춥니다.\
+순서를 바꾸면 맞춰 둔 발이 골반을 따라 다시 움직입니다.
+
+### [4 - 2]. 노드 설정
+
+| 노드 | 설정 | 값 |
+| --- | --- | --- |
+| `Transform (Modify) Bone` | `Bone to Modify` | 골반 뼈 |
+| | `Translation Mode` | `Add to Existing` |
+| | `Translation Space` | `Component Space` |
+| | `Translation` | (0, 0, `PelvisOffset`) |
+| `IK Rig` | `Rig Definition Asset` | 2번에서 만든 IK Rig |
+| | 목표의 `Position Space` | `Additive` (기본값) |
+| | 왼발 목표의 위치 | (0, 0, `FootOffsetL` - `PelvisOffset`) |
+| | 오른발 목표의 위치 | (0, 0, `FootOffsetR` - `PelvisOffset`) |
+
+`Transform (Modify) Bone`은 컴포넌트 공간에서 동작하므로 앞뒤에 공간 변환 노드가 붙습니다.
+
+출처 : [Transform Bone - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-blueprint-transform-bone-in-unreal-engine), [IK Rig in Animation Blueprints - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-in-animation-blueprints-in-unreal-engine)
+
+### [4 - 3]. 골반도 함께 올리는 이유
+
+두 발의 위치가 올라가면 **골반도 같이 올려 줍니다.**\
+자세가 자연스럽게 보이도록 하기 위한 설정입니다.
+
+| 뼈 | 역할 |
+| --- | --- |
+| Root Bone | 보통 발아래에 있고, 루트 모션 애니메이션의 이동량을 가지는 뼈 |
+| Pelvis Bone | 몸의 중심에 해당하는 뼈. 다리와 척추가 이어짐 |
+
+캐릭터의 위치는 그대로 두고 몸의 높이만 바꿔야 하므로 Pelvis Bone을 움직입니다.
+
+출처 : [Root Motion - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine)
+
+## 정리
+
+- `EventGraph`가 Foot Offset과 Pelvis Offset을 계산하고, `AnimGraph`가 그 값으로 `Output Pose`를 결정합니다.
+- IK Rig는 목표에 맞춰 다리를 굽히는 일만 합니다.
+- 소켓 본의 Z Offset을 보간해야 IK가 부드럽게 적용됩니다.
+
+## 참고 자료
+
+- UE 5.8 Third Person 템플릿의 `CR_Mannequin_FootIK`
+- [IK / FABRIK blueprint tutorial for proper foot placement (2014) - Unreal Engine Forums](https://forums.unrealengine.com/t/ik-fabrik-blueprint-tutorial-for-proper-foot-placement-with-capsule-collision/11927)
+- [IK Rig Editor - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-in-unreal-engine)
+- [IK Rig Solvers - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-solvers-in-unreal-engine)
+- [IK Rig in Animation Blueprints - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-in-animation-blueprints-in-unreal-engine)
+- [Transform Bone - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-blueprint-transform-bone-in-unreal-engine)
+- [Root Motion - Epic Games](https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine)
+- [Anime Girl For GASP (MUGI-hk) - Fab](https://www.fab.com/listings/269c2bf5-faeb-49e0-b246-e824371939f4)
+- UE 5.8 엔진 소스 `IKRigLimbSolver.h`, `IKRigStretchLimb.h`, `IKRigProcessor.cpp`, `AnimInstance.cpp`, `SkinnedMeshComponent.cpp`
