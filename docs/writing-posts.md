@@ -344,7 +344,7 @@ Body text in English...
 
 ### 영어 소개
 
-- `content/en/profile.json`: `name`, `tagline`, `interests`, `studying`만 적습니다. 사진·링크는 `content/profile.json` 것을 씁니다.
+- `content/en/profile.json`: `name`, `tagline`, `interests`, `studying`, (선택) `mottos`만 적습니다. 사진·링크는 `content/profile.json` 것을 씁니다.
 - `content/en/timeline.json`: `content/timeline.json`과 **항목 수·순서·`type`이 같아야** 합니다 (다르면 빌드 실패). 한국어 쪽에 항목을 추가하면 영어 쪽에도 같은 자리에 추가합니다.
 - 기술 스택 이름은 원래 영어라서 따로 번역할 파일이 없습니다.
 

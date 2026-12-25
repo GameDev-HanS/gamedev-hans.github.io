@@ -17,7 +17,7 @@ function getInitials(name: string) {
 }
 
 // 홈 히어로 아래의 프로필 (2026-11-13 소개 페이지를 홈으로 합침). 사진(없으면 이니셜) 왼쪽,
-// 이름·소개·관심 분야·공부 중인 것 오른쪽. 모바일에서는 사진 아래로 글이 쌓입니다. 빈 목록은 줄째 숨깁니다.
+// 이름·소개·관심 분야·공부 중인 것·다짐 문구 오른쪽. 모바일에서는 사진 아래로 글이 쌓입니다. 빈 목록은 줄째 숨깁니다.
 // 페이지 제목(h1)은 히어로에 있으므로 이름은 h2입니다.
 export function ProfileIntro({ profile, locale = "ko" }: { profile: Profile; locale?: Locale }) {
   const t = UI[locale]
@@ -63,6 +63,14 @@ export function ProfileIntro({ profile, locale = "ko" }: { profile: Profile; loc
                 </div>
               ))}
             </dl>
+          )}
+
+          {profile.mottos && profile.mottos.length > 0 && (
+            <ul className="flex flex-col gap-1.5 border-l-2 border-primary pl-3 text-sm font-medium break-keep sm:text-base">
+              {profile.mottos.map((motto) => (
+                <li key={motto}>{motto}</li>
+              ))}
+            </ul>
           )}
         </div>
       </Container>

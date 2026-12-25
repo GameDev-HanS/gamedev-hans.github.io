@@ -46,6 +46,7 @@ const profileSchema = z
     photo: imagePath("profile").optional(),
     interests: z.array(z.string().trim().min(1, "빈 항목입니다"), required('"interests": ["게임 AI"]')),
     studying: z.array(z.string().trim().min(1, "빈 항목입니다"), required('"studying": ["셰이더"]')),
+    mottos: z.array(z.string().trim().min(1, "빈 문구입니다")).optional(),
     links: z.array(
       z
         .object({
@@ -150,7 +151,7 @@ function assertFile(file: string, owner: string, src: string) {
 }
 
 // 영어판(v1.1.0) content/en/profile.json: 글자 항목만 번역하고 사진·링크는 한국어 파일 것을 씁니다
-const enProfileSchema = profileSchema.pick({ name: true, tagline: true, interests: true, studying: true }).strict()
+const enProfileSchema = profileSchema.pick({ name: true, tagline: true, interests: true, studying: true, mottos: true }).strict()
 
 /** 프로필 (이름·한 줄 소개·사진·관심 분야·공부 중인 것·외부 링크). en이면 글자 항목을 영어판으로 바꿉니다. */
 export const getProfile = cache((locale: Locale = "ko"): Profile => {
@@ -161,7 +162,8 @@ export const getProfile = cache((locale: Locale = "ko"): Profile => {
   if (!parsed.success) {
     throw new Error(`content/${file}: 영어 프로필이 올바르지 않습니다 — ${formatIssues(parsed.error)}`)
   }
-  return { ...base, ...parsed.data }
+  // 영어 문구가 없으면 한국어 문구가 영어 페이지에 나오지 않게 비웁니다
+  return { ...base, mottos: undefined, ...parsed.data }
 })
 
 const getKoProfile = cache((): Profile => {

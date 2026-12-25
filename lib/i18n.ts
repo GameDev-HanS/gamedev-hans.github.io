@@ -23,8 +23,6 @@ export function isEnglishPath(pathname: string): boolean {
 export const UI = {
   ko: {
     siteDescription: siteConfig.description,
-    allPosts: "전체 글 보기",
-    allPostsCount: (n: number) => `전체 글 보기 (${n}개)`,
     interests: "관심 분야",
     studying: "지금 공부 중",
     skillStack: "기술 스택",
@@ -101,8 +99,6 @@ export const UI = {
   },
   en: {
     siteDescription: "Notes on game development and my everyday life",
-    allPosts: "View all posts",
-    allPostsCount: (n: number) => `View all posts (${n})`,
     interests: "Interests",
     studying: "Currently studying",
     skillStack: "Tech Stack",

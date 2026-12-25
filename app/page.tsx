@@ -25,7 +25,7 @@ export default function Home() {
       <SkillStack skills={getSkills()} />
       <CareerTimeline items={career} />
       <CertificateList items={certificates} />
-      <RecentPosts posts={posts.slice(0, 3)} total={posts.length} />
+      <RecentPosts posts={posts.slice(0, 3)} />
     </>
   )
 }

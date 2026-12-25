@@ -2,5 +2,10 @@
   "name": "Hanseung Kim",
   "tagline": "Combat client developer working with Unreal Engine 5",
   "interests": ["Combat client programming", "Unreal Engine 5"],
-  "studying": ["Applying Claude AI", "Gameplay Ability System (GAS)"]
+  "studying": ["Unreal Engine (5.6.1 / 5.8.4)", "Gameplay Ability System (GAS)", "Network Programming"],
+  "mottos": [
+    "Never lose the fundamentals, even in the age of AI",
+    "A developer who loves anime-style subculture games",
+    "Never develop alone: keep talking with the people around me and move forward together"
+  ]
 }

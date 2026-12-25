@@ -30,7 +30,7 @@ export default function EnglishHome() {
       <SkillStack skills={getSkills()} locale="en" />
       <CareerTimeline items={career} locale="en" />
       <CertificateList items={certificates} locale="en" />
-      <RecentPosts posts={posts.slice(0, 3)} total={posts.length} locale="en" />
+      <RecentPosts posts={posts.slice(0, 3)} locale="en" />
     </>
   )
 }
