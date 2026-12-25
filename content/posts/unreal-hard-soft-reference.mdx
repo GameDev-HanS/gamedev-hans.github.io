@@ -1,0 +1,417 @@
+---
+title: "언리얼 에셋 참조: Hard Reference와 Soft Reference"
+date: 2026-12-25
+time: "15:30"
+summary: |-
+  AI를 활용하여 작성한 글
+  주제 제시, 검토 및 수정 : 인간
+tags: [unreal, cpp]
+category: client/unreal
+history:
+  - { date: 2026-12-25, note: 첫 작성 }
+---
+
+## 전체 개요
+
+에셋이 다른 에셋을 참조하는 방법은 두 가지입니다.\
+**Hard Reference**는 참조하는 에셋까지 함께 로드하고, **Soft Reference**는 경로만 가지고 있다가 필요할 때 직접 로드합니다.
+
+| 구분 | Hard Reference | Soft Reference |
+| --- | --- | --- |
+| 가지고 있는 것 | 객체 | 에셋의 경로 |
+| 로드 시점 | 참조하는 쪽과 함께 자동으로 | 직접 로드할 때 (동기, 비동기 모두 가능) |
+| 사용 방법 | 바로 사용 | 로드한 뒤 사용 |
+| GC로부터 객체를 지킴 | O | X (약한 포인터를 사용) |
+| C++ 타입 | `TObjectPtr`, `TSubclassOf` | `TSoftObjectPtr`, `TSoftClassPtr` |
+
+엔진 소스는 UE 5.8이고, 예제 코드는 설명을 위해 만든 것입니다.
+
+## 1. Hard Reference
+
+### [1 - 1]. 참조가 이어지면 함께 로드된다
+
+엔진 소스는 Hard 의존성을 이렇게 설명합니다.
+
+> The target asset must be loaded before the source asset can finish loading.
+
+출처 : UE 5.8 엔진 소스 `AssetRegistryInterface.h`의 `EDependencyProperty::Hard`
+
+A가 B를 Hard 레퍼런싱하면, **B가 로드되어야 A의 로드가 끝납니다.**\
+B가 다시 C를 Hard 레퍼런싱하면 C도 로드됩니다. 이렇게 참조가 이어진 끝까지 모두 메모리에 올라갑니다.
+
+![적 블루프린트에서 무기 블루프린트, 무기 메시, 머티리얼과 텍스처로 이어지는 참조. 모두 Hard 레퍼런싱이면 전부 함께 로드되고, 첫 연결만 Soft 레퍼런싱이면 직접 로드하기 전까지 뒤의 에셋이 메모리에 없음](/images/posts/unreal-hard-soft-reference/load-chain.webp)
+
+첫 연결 하나만 Soft 레퍼런싱으로 바꿔도 뒤에 이어진 에셋이 모두 빠집니다.\
+반대로 무기 블루프린트를 로드하는 순간, 그 뒤에 Hard 레퍼런싱으로 이어진 에셋은 모두 함께 로드됩니다.\
+Soft Reference의 핵심은 **로드하는 시점을 직접 고르는 것**입니다.
+
+### [1 - 2]. Hard Reference가 생기는 곳
+
+Hard Reference가 생기는 경우는 **타입, 값, 상속** 세 가지로 묶을 수 있습니다.
+
+| 분류 | 예 |
+| --- | --- |
+| **타입** : 다른 블루프린트를 타입으로 사용 | 변수와 함수 매개변수의 타입, `Cast To` 노드의 대상 |
+| **값** : 에셋이나 클래스를 직접 지정 | `TObjectPtr`, `TSubclassOf` 변수에 지정한 에셋, 컴포넌트에 지정한 메시, `Spawn Actor` 노드의 `Class` 핀, C++ 생성자의 `ConstructorHelpers` |
+| **상속** : 다른 블루프린트가 부모 | `BP_Hero`를 상속한 `BP_Hero_Fire` |
+
+타입과 값은 이렇게 다릅니다.
+
+| 블루프린트에 만든 변수 | 함께 로드되는 것 | 이유 |
+| --- | --- | --- |
+| `BP_Hero` 타입, 값은 비워 둠 | `BP_Hero` | 타입 |
+| `UAnimMontage` 타입, `AM_Heal`을 지정 | `AM_Heal` | 값 (타입은 C++ 클래스) |
+
+변수에 값을 넣지 않아도, **타입으로 쓰기만 해도** 참조가 생긴다는 점을 놓치기 쉽습니다.
+
+세 가지 모두 에디터나 코드에서 **미리 정해 둔 것**입니다.\
+게임 실행 중에 경로로 직접 로드하는 것(`LoadClass`, `LoadSynchronous`)은 미리 함께 로드되지 않으므로 Hard Reference가 아닙니다.
+
+출처 : UE 5.8 엔진 소스 `PropertyBaseObject.cpp`의 `PropertyClass`(타입), `EdGraphPin.cpp`의 `DefaultObject`(핀에 지정한 값), `Class.cpp`의 `SuperStruct`(상속)
+
+### [1 - 3]. 자주 하는 오해
+
+**"캐스팅은 무겁다"**\
+`Cast To`라는 캐스팅 비용이 비싼 것이 아니라, **Hard Reference로 이어진 에셋들이 메모리에 로드되는 것**이 무겁습니다.
+
+| 구분 | 하는 일 | 비용 |
+| --- | --- | --- |
+| 캐스팅 연산 | 객체의 클래스가 대상 클래스이거나 그 자식인지 확인 (`IsA`) | 가벼움 |
+| Hard Reference | 대상 블루프린트와 거기에 이어진 에셋을 모두 로드 | 이어진 에셋만큼 무거움 |
+
+`Cast To` 노드는 대상 클래스를 Hard 레퍼런싱합니다.\
+그래서 에셋은 캐스팅을 실행할 때가 아니라, **이 노드가 있는 블루프린트가 로드될 때** 함께 로드됩니다. 캐스팅이 한 번도 실행되지 않아도 마찬가지입니다.
+
+출처 : UE 5.8 엔진 소스 `ScriptCore.cpp`의 `UObject::execDynamicCast`, `K2Node_DynamicCast.h`의 `TargetType`
+
+**부모 C++ 클래스로 캐스팅하기**\
+회복 아이템 `BP_Potion`이 플레이어 `BP_Hero`의 회복 함수를 부르는 경우입니다.
+
+![BP_Potion에서 BP_Hero로 캐스팅하면 BP_Hero와 메시, 몽타주, 무기까지 함께 로드되고, 부모 C++ 클래스인 AHeroCharacter로 캐스팅하면 BP_Hero와 이어진 에셋은 로드되지 않음](/images/posts/unreal-hard-soft-reference/cast-target.webp)
+
+필요한 것은 회복 함수 하나인데, `BP_Hero`로 캐스팅하면 `BP_Hero`가 Hard 레퍼런싱하는 에셋까지 모두 따라옵니다.\
+필요한 함수를 부모 C++ 클래스에 선언하면, 부모로 캐스팅해도 똑같이 동작하므로 **이 Hard Reference는 필요가 없어집니다.**
+
+```cpp
+UCLASS()
+class AHeroCharacter : public ACharacter
+{
+    GENERATED_BODY()
+
+public:
+    // BP_Potion이 부르는 함수
+    UFUNCTION(BlueprintCallable, Category = "Hero")
+    void Heal(float Amount);
+
+protected:
+    // 선언만 C++에 두고, 구현은 BP_Hero에서
+    UFUNCTION(BlueprintImplementableEvent, Category = "Hero")
+    void OnHealed();
+
+    // 변수만 C++에 두고, 에셋은 BP_Hero에서 지정
+    UPROPERTY(EditDefaultsOnly, Category = "Hero")
+    TObjectPtr<UAnimMontage> HealMontage;
+};
+```
+
+| `BP_Potion`의 노드 | `BP_Potion`과 함께 로드되는 것 |
+| --- | --- |
+| `Cast To BP_Hero` → `Heal` | `BP_Hero`와 메시, 몽타주, 무기 |
+| `Cast To HeroCharacter` → `Heal` | 없음 (C++ 클래스만 참조) |
+
+- 부모로 캐스팅해도 실제 객체는 `BP_Hero`이므로, `Heal` 안에서 `OnHealed`를 부르면 `BP_Hero`에 만든 구현이 실행됩니다.
+- `HealMontage`는 Hard Reference지만, 에셋을 지정한 곳은 `BP_Hero`입니다. 그래서 `AHeroCharacter`를 참조하는 것만으로는 로드되지 않습니다.
+- C++ 생성자에서 `ConstructorHelpers`로 에셋을 지정하면 부모 클래스가 에셋을 참조하므로 이 장점이 사라집니다.
+- `BP_Hero`가 이미 다른 이유로 메모리에 있다면 메모리 차이는 없습니다. 항상 로드되어 있지는 않은 대상(보스, 특정 레벨의 액터)일 때 효과가 큽니다.
+
+**"인터페이스를 쓰면 Hard Reference가 없다"**\
+인터페이스 함수의 매개변수 타입이 블루프린트 클래스라면 똑같이 참조가 생깁니다.\
+매개변수는 `Actor`나 C++ 클래스처럼 가벼운 타입으로 둡니다.
+
+**"Hard Reference는 나쁘다"**\
+항상 필요한 에셋이라면 어차피 메모리에 있어야 하므로 Hard 레퍼런싱이 더 단순하고 안전합니다.
+
+## 2. Soft Reference
+
+### [2 - 1]. 경로와 약한 포인터
+
+`TSoftObjectPtr`은 안에 두 가지를 가지고 있습니다.
+
+| 가진 것 | 역할 |
+| --- | --- |
+| `FSoftObjectPath` | 에셋의 경로 |
+| `FWeakObjectPtr` | 이미 로드된 객체를 가리키는 약한 포인터 (캐시) |
+
+`Get()`을 부르면 약한 포인터를 먼저 확인하고, 비어 있으면 경로로 **메모리에 있는 객체를 찾습니다.**\
+메모리에 없으면 `nullptr`을 반환할 뿐, 로드하지는 않습니다.
+
+출처 : UE 5.8 엔진 소스 `PersistentObjectPtr.h`의 `Get`
+
+**왜 GC로부터 객체를 지키지 못할까**\
+GC는 참조를 따라가며 사용 중인 객체를 찾고, 어디에서도 닿지 않는 객체를 제거합니다.\
+이때 약한 포인터는 참조로 세지 않습니다. 엔진 소스는 `TSoftObjectPtr`의 바탕인 `FSoftObjectPtr`을 이렇게 설명합니다.
+
+> It has no impact on if the object is garbage collected or not.
+
+출처 : UE 5.8 엔진 소스 `SoftObjectPtr.h`의 `FSoftObjectPtr`
+
+| 구분 | Hard Reference | Soft Reference |
+| --- | --- | --- |
+| 객체를 가리키는 방법 | `UPROPERTY`의 `TObjectPtr` | 안에 있는 약한 포인터 |
+| GC가 참조로 셈 | O | X |
+| 다른 참조가 없을 때 | 가진 쪽이 살아 있는 동안 객체도 유지 | 객체가 제거될 수 있음 |
+| 객체가 제거된 뒤 | - | 약한 포인터는 비지만, 경로가 남아 다시 로드 가능 |
+
+그래서 로드한 에셋을 계속 쓰려면 따로 보관해야 합니다. 방법은 4장에서 다룹니다.
+
+### [2 - 2]. 상태 확인
+
+| 함수 | `true`인 경우 |
+| --- | --- |
+| `IsNull()` | 경로가 비어 있음 |
+| `IsPending()` | 경로는 있지만 객체가 메모리에 없음 |
+| `IsValid()` | 객체가 메모리에 있음 |
+
+`IsPending()`은 "로드 중"이라는 뜻이 아닙니다. 로드를 요청한 적이 없어도 `true`입니다.\
+에셋을 지정했는지 확인할 때는 `IsValid()`가 아니라 **`IsNull()`** 을 사용합니다.\
+`IsValid()`는 에셋을 지정했더라도 아직 로드하지 않았다면 `false`입니다.
+
+출처 : UE 5.8 엔진 소스 `PersistentObjectPtr.h`
+
+### [2 - 3]. TSoftObjectPtr와 TSoftClassPtr
+
+| 타입 | 가리키는 것 | Hard 레퍼런싱이면 |
+| --- | --- | --- |
+| `TSoftObjectPtr<T>` | 메시, 텍스처, 데이터 에셋 등 | `TObjectPtr<T>` |
+| `TSoftClassPtr<T>` | 블루프린트 클래스 | `TSubclassOf<T>` |
+
+스폰할 액터나 부여할 어빌리티처럼 **클래스**가 필요하면 `TSoftClassPtr`을 사용합니다.
+
+### [2 - 4]. 장점과 관리 부담
+
+Hard 레퍼런싱이면 에셋은 인스턴스를 만들 때가 아니라, 그보다 앞서 **클래스(블루프린트)가 로드될 때** 함께 메모리에 올라갑니다.\
+인스턴스를 하나도 만들지 않았어도, 클래스가 로드되었다면 에셋은 이미 메모리에 있습니다.
+
+Soft 레퍼런싱이면 클래스와 함께 올라가지 않고, **원하는 시점에 로드할 수 있습니다.**\
+대신 엔진이 해 주던 로드를 직접 해야 하므로, 관리할 것이 늘어납니다.
+
+| 장점 | 관리할 것 |
+| --- | --- |
+| 클래스를 로드해도 에셋은 메모리에 올라가지 않음 | 동기 / 비동기 로드 코드를 직접 작성 |
+| 필요한 시점을 골라 로드 | 로드가 끝나기 전에 사용하지 않도록 순서 관리 |
+| 쓰지 않는 에셋은 끝까지 로드하지 않음 | 로드 실패 처리 |
+| 다 쓴 에셋을 메모리에서 내리기 쉬움 | 사용하는 동안 GC로부터 보관 |
+
+## 3. 로드하는 두 가지 방법
+
+Soft Reference라고 해서 꼭 비동기로 로드해야 하는 것은 아닙니다. **동기 로드도 가능합니다.**\
+Soft Reference는 "자동으로 로드하지 않는다"는 뜻일 뿐이고, 동기와 비동기 중 무엇으로 로드할지는 직접 고릅니다.
+
+동기 로드 함수인 `LoadSynchronous`는 `TSoftObjectPtr`에 들어 있습니다.
+
+```cpp
+UObject* LoadSynchronous(ELoadFlags LoadFlags = LOAD_None) const
+{
+    UObject* Asset = Get();
+    if (Asset == nullptr && !IsNull())
+    {
+        ToSoftObjectPath().TryLoad(nullptr, LoadFlags);
+
+        // TryLoad will have loaded this pointer if it is valid
+        Asset = Get();
+    }
+    return Asset;
+}
+```
+
+출처 : UE 5.8 엔진 소스 `SoftObjectPtr.h`의 `FSoftObjectPtr::LoadSynchronous`
+
+에셋이 이미 메모리에 있으면 로드하지 않고 바로 반환하고, 없을 때만 로드가 끝날 때까지 기다립니다.
+
+### [3 - 1]. 동기 로드와 비동기 로드 비교
+
+| 구분 | 동기 로드 | 비동기 로드 |
+| --- | --- | --- |
+| 함수 | `LoadSynchronous` | `RequestAsyncLoad` |
+| 게임 스레드 | 로드가 끝날 때까지 멈춤 | 계속 진행 |
+| 결과를 받는 곳 | 반환값 | 콜백 |
+| 블루프린트 노드 | `Load Asset Blocking` | `Async Load Asset` |
+
+### [3 - 2]. 비동기 로드에서 확인할 것
+
+| 확인하는 코드 | 이유 |
+| --- | --- |
+| `IsNull()` | 경로가 비어 있으면 콜백이 불리지 않음 |
+| `TWeakObjectPtr`로 `this` 캡처 | 로드하는 동안 요청한 객체가 사라질 수 있음 |
+| `Get()` 결과 검사 | **로드에 실패해도** 콜백은 불림 |
+
+콜백은 에셋이 이미 메모리에 있더라도 그 자리에서 불리지 않고 **다음 틱**에 불립니다.\
+그래서 로드를 요청한 직후에는 에셋을 사용할 수 없습니다. 이 사이에 에셋이 없어도 문제가 없는지 확인해야 합니다.
+
+출처 : UE 5.8 엔진 소스 `StreamableManager.cpp`
+
+## 4. 로드한 에셋은 언제까지 남아 있는가
+
+동기 로드와 비동기 로드 모두, 로드한 에셋을 참조하는 곳이 없으면 GC가 제거할 수 있습니다.\
+비동기 로드는 여기에 **핸들**이 하나 더 있습니다.
+
+| 로드 방법 | 돌려받는 것 | 돌려받은 것이 에셋을 지킴 |
+| --- | --- | --- |
+| 동기 (`LoadSynchronous`) | 에셋의 포인터 | X |
+| 비동기 (`RequestAsyncLoad`) | 핸들 | O (핸들이 살아 있는 동안) |
+
+### [4 - 1]. 비동기 로드의 핸들
+
+`RequestAsyncLoad`는 `TSharedPtr<FStreamableHandle>`을 반환합니다.\
+이 **핸들이 살아 있는 동안** 로드한 에셋이 GC로부터 보호됩니다.
+
+![비동기 로드 요청부터 GC까지의 타임라인. 핸들을 저장하지 않으면 콜백이 끝난 뒤 다른 참조가 없을 때 GC 대상이 되고, 핸들을 저장하거나 에셋을 UPROPERTY에 보관하면 계속 사용할 수 있음](/images/posts/unreal-hard-soft-reference/handle-lifetime.webp)
+
+반환된 핸들을 저장하지 않아도 로드가 취소되지는 않습니다.\
+로드 중에는 엔진이 핸들을 가지고 있고, 콜백이 끝날 때까지 유지하기 때문입니다.\
+콜백이 끝나면 핸들이 사라지고, 다른 곳에서 참조하지 않는 에셋은 다음 GC 때 제거될 수 있습니다.
+
+콜백 안에서 `SetStaticMesh`로 컴포넌트에 넣은 메시는 제거되지 않습니다. 컴포넌트가 `UPROPERTY`로 참조하기 때문입니다.
+
+출처 : UE 5.8 엔진 소스 `StreamableManager.cpp`, `StaticMeshComponent.h`의 `StaticMesh`
+
+### [4 - 2]. 계속 사용할 에셋이라면
+
+나중에도 쓸 에셋이라면 직접 보관해야 합니다.
+
+```cpp
+// 1. 로드한 객체를 UPROPERTY에 보관
+UPROPERTY(Transient)
+TObjectPtr<UAnimMontage> LoadedMontage;
+
+// 2. 핸들을 멤버로 보관
+TSharedPtr<FStreamableHandle> LoadHandle;
+```
+
+1번은 비동기 로드가 끝나면 불리는 콜백에서 변수에 넣습니다.
+
+```cpp
+// HealMontage : TSoftObjectPtr<UAnimMontage>
+void AHeroCharacter::OnLoadComplete()
+{
+    LoadedMontage = HealMontage.Get();
+}
+```
+
+둘 중 하나면 충분합니다. 여러 에셋을 한 번에 로드했다면 핸들 하나로 묶어서 관리하는 편이 간단합니다.\
+다 쓴 뒤에는 변수를 비우거나 `ReleaseHandle()`을 불러야 메모리에서 내려갈 수 있습니다.
+
+`LoadSynchronous`는 콜백 없이 에셋을 바로 반환하므로, 반환값을 같은 방법으로 보관합니다.
+
+## 5. 패키징할 때 주의할 점
+
+쿠킹은 게임에 필요한 에셋을 골라 패키지에 넣는 과정입니다.\
+Soft Reference도 의존성으로 기록되므로, `UPROPERTY`에 지정한 에셋은 자동으로 포함됩니다.
+
+하지만 **코드에서 문자열로 만든 경로**는 쿠킹할 때 알 수 없습니다.
+
+```cpp
+// 이 코드만으로는 패키지에 포함되지 않음
+const FSoftObjectPath Path(FString::Printf(TEXT("/Game/Items/DA_Item_%d.DA_Item_%d"), ItemId, ItemId));
+```
+
+이런 에셋은 프로젝트 설정의 `Additional Asset Directories to Cook`에 폴더를 추가하거나, `AssetManager`의 Primary Asset으로 등록해서 포함시킵니다.
+
+출처 : UE 5.8 엔진 소스 `PackageHarvester.cpp`, `CookRequestCluster.cpp`, `ProjectPackagingSettings.h`
+
+## 6. 참조 확인하는 방법
+
+콘텐츠 브라우저에서 에셋을 선택하고 사용합니다.
+
+| 도구 | 단축키 | 볼 수 있는 것 |
+| --- | --- | --- |
+| Reference Viewer | `Alt + Shift + R` | 어떤 에셋이 어떤 에셋을 참조하는지 |
+| Size Map | `Alt + Shift + M` | Hard 레퍼런싱으로 이어진 에셋까지 합친 대략적인 크기 |
+
+### [6 - 1]. Reference Viewer에서 Hard와 Soft 구분하기
+
+1. 콘텐츠 브라우저에서 에셋을 우클릭하고 `Reference Viewer...`를 누릅니다.
+2. 선택한 에셋이 가운데에 보입니다. **왼쪽은 이 에셋을 참조하는 에셋**, **오른쪽은 이 에셋이 참조하는 에셋**입니다.
+3. 선의 색으로 참조 종류를 구분합니다.
+
+| 선의 색 | 참조 종류 |
+| --- | --- |
+| 흰색에 가까운 색 | Hard Reference |
+| 자주색 | Soft Reference |
+| 위 두 색의 어두운 색 | 에디터에서만 쓰는 참조 |
+
+![Reference Viewer에서 마네킹 메시를 연 화면. 왼쪽의 BP_Enemy_Hard와 BP_Hero는 흰색 선, BP_Enemy_Soft는 자주색 선으로 메시에 이어지고, 오른쪽에는 메시가 참조하는 머티리얼, 스켈레톤, 피직스 에셋이 흰색 선으로 이어짐](/images/posts/unreal-hard-soft-reference/reference-viewer.webp)
+
+마네킹 메시(`SKM_Manny_Simple`)를 연 화면입니다.\
+메시를 Hard 레퍼런싱하는 `BP_Enemy_Hard`, `BP_Hero`의 선은 흰색이고, Soft 레퍼런싱하는 `BP_Enemy_Soft`의 선은 자주색입니다.
+
+색만으로 구분하기 어려우면 한 종류만 남기고 볼 수 있습니다.
+
+| 단축키 | 동작 |
+| --- | --- |
+| `S` | Soft Reference 보이기 / 숨기기 |
+| `H` | Hard Reference 보이기 / 숨기기 |
+| `D` / `Shift + D` | 오른쪽(이 에셋이 참조하는 에셋)을 더 깊이 / 덜 깊이 표시 |
+| `R` / `Shift + R` | 왼쪽(이 에셋을 참조하는 에셋)을 더 깊이 / 덜 깊이 표시 |
+
+`S`를 눌러 Soft를 숨기고 `D`로 깊이를 늘리면, **이 에셋을 로드할 때 함께 로드되는 에셋**이 오른쪽에 남습니다.\
+예상하지 못한 에셋이 보인다면 그 사이의 연결을 Soft 레퍼런싱으로 바꿀 수 있는지 확인합니다.
+
+### [6 - 2]. Size Map으로 크기 확인하기
+
+Size Map은 Hard Reference만 따라가므로, Soft 레퍼런싱으로 바꾸기 전과 후의 크기를 비교하기 좋습니다.
+
+UE 5.8 템플릿의 마네킹 메시(`SKM_Manny_Simple`)로 블루프린트를 만들어 비교했습니다.\
+`BP_Hero`는 이 메시를 사용하는 캐릭터 블루프린트입니다.
+
+**Hard 레퍼런싱** (`BP_Enemy_Hard`) : 메시와 머티리얼, 텍스처까지 17개, 40.5 MiB
+
+![BP_Enemy_Hard의 Size Map. 메시 15.1 MiB와 텍스처 20 MiB 등 17개 에셋이 합쳐져 40.5 MiB](/images/posts/unreal-hard-soft-reference/size-map-hard.webp)
+
+**Soft 레퍼런싱** (`BP_Enemy_Soft`) : 자기 자신 1개, 25.2 KiB
+
+![BP_Enemy_Soft의 Size Map. 블루프린트 1개만 있고 25.2 KiB](/images/posts/unreal-hard-soft-reference/size-map-soft.webp)
+
+변수를 만드는 방법에 따라서도 비교했습니다.
+
+| 블루프린트 | 만든 변수 | 이어진 에셋까지 합친 크기 |
+| --- | --- | --- |
+| `BP_Enemy_Hard` | 메시를 지정한 Hard 변수 | 40.51 MB (17개) |
+| `BP_Enemy_Soft` | 메시를 지정한 Soft 변수 | **0.02 MB (1개)** |
+| `BP_Potion_Blueprint` | `BP_Hero` 타입, 값은 비움 | 40.53 MB (18개) |
+| `BP_Potion_Parent` | `Character` 타입, 값은 비움 | **0.02 MB (1개)** |
+
+- 같은 메시라도 Soft 레퍼런싱으로 바꾸면 자기 자신의 크기만 남습니다.
+- 값을 비워 두어도 타입이 `BP_Hero`면 메시까지 따라옵니다.
+- 타입을 부모 C++ 클래스로 바꾸면 따라오지 않습니다.
+
+블루프린트를 하나씩 로드해서 메모리를 확인한 결과도 같았습니다. 40 MB인 두 개는 메시가 함께 로드되었고, 0.02 MB인 두 개는 로드되지 않았습니다.
+
+측정 방법 : 에셋 레지스트리에서 Hard 의존성을 끝까지 따라가며 에셋 파일 크기를 합산 (UE 5.8.4). 압축과 쿠킹 전의 크기이므로 실제 게임의 메모리 사용량과는 다릅니다.
+
+출처 : UE 5.8 엔진 소스 `AssetManagerEditorCommands.cpp`, `ReferenceViewerSchema.cpp`, `EdGraph_ReferenceViewer.cpp`, `SSizeMap.cpp`
+
+## 정리
+
+| 상황 | 선택 |
+| --- | --- |
+| 항상 필요한 에셋 (플레이어 메시, 기본 입력 설정) | Hard |
+| 가끔 필요하거나 큰 에셋 (보스, 스킨, 컷신) | Soft |
+| 여러 개 중 일부만 쓰는 목록 (아이템, 무기) | Soft |
+| Soft 레퍼런싱이고, 바로 다음 줄에서 필요함 | 동기 로드 |
+| Soft 레퍼런싱이고, 조금 늦어도 되며 **반응성이 중요함** (로드 중에도 화면이 끊기지 않아야 함) | 비동기 로드 |
+
+- Hard Reference는 이어진 에셋을 끝까지 함께 로드합니다.
+- Soft Reference는 원하는 시점에 로드할 수 있는 대신, 로드와 보관을 직접 관리해야 합니다.
+- Soft Reference도 `LoadSynchronous`로 동기 로드할 수 있습니다.
+- 비동기 로드한 에셋을 계속 쓰려면 `UPROPERTY`나 핸들로 보관합니다.
+
+포인터 타입별 차이는 [언리얼 스마트 포인터](/blog/unreal-smart-pointers) 글에 정리했습니다.
+
+## 참고 자료
+
+- [에셋 참조 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/referencing-assets-in-unreal-engine?lang=ko)
+- [비동기 에셋 로딩 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/asynchronous-asset-loading-in-unreal-engine?lang=ko)
+- [에셋 관리 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/asset-management-in-unreal-engine?lang=ko)
+- [레퍼런스 뷰어 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/reference-viewer-in-unreal-engine?lang=ko)
+- UE 5.8 엔진 소스 `SoftObjectPtr.h`, `PersistentObjectPtr.h`, `StreamableManager.cpp`

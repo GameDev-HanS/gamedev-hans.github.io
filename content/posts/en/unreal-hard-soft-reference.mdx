@@ -1,0 +1,413 @@
+---
+title: "Unreal Asset References: Hard Reference and Soft Reference"
+summary: |-
+  Written with the help of AI
+  Topic, review and revisions : human
+history:
+  - { date: 2026-12-25, note: First published }
+---
+
+## Overview
+
+There are two ways for an asset to reference another asset.\
+A **Hard Reference** loads the referenced asset along with it, while a **Soft Reference** only keeps the path, and you load the asset yourself when you need it.
+
+| | Hard Reference | Soft Reference |
+| --- | --- | --- |
+| What it holds | The object | The path of the asset |
+| When it loads | Automatically, together with the referencing side | When you load it yourself (sync or async) |
+| How to use it | Use directly | Load first, then use |
+| Protects the object from GC | O | X (uses a weak pointer) |
+| C++ types | `TObjectPtr`, `TSubclassOf` | `TSoftObjectPtr`, `TSoftClassPtr` |
+
+The engine source is UE 5.8, and the example code was written for this explanation.
+
+## 1. Hard Reference
+
+### [1 - 1]. Linked References Load Together
+
+The engine source describes a hard dependency like this.
+
+> The target asset must be loaded before the source asset can finish loading.
+
+Source : `EDependencyProperty::Hard` in `AssetRegistryInterface.h`, UE 5.8 engine source
+
+If A hard-references B, **B must be loaded before A can finish loading.**\
+If B hard-references C, C is loaded too. Everything up to the end of the chain goes into memory.
+
+![References from an enemy Blueprint to a weapon Blueprint, a weapon mesh, and materials and textures. If every link is hard, they all load together. If only the first link is soft, the assets behind it are not in memory until you load them](/images/posts/unreal-hard-soft-reference/load-chain-en.webp)
+
+Making just the first link soft leaves out every asset behind it.\
+On the other hand, the moment you load the weapon Blueprint, every asset linked behind it by hard references loads with it.\
+The point of a Soft Reference is that **you choose when to load**.
+
+### [1 - 2]. Where Hard References Come From
+
+Hard References come from three things: **types, values, and inheritance**.
+
+| Kind | Examples |
+| --- | --- |
+| **Type** : using another Blueprint as a type | Types of variables and function parameters, the target of a `Cast To` node |
+| **Value** : assigning an asset or class directly | An asset assigned to a `TObjectPtr` or `TSubclassOf` variable, a mesh assigned to a component, the `Class` pin of a `Spawn Actor` node, `ConstructorHelpers` in a C++ constructor |
+| **Inheritance** : another Blueprint is the parent | `BP_Hero_Fire`, which inherits from `BP_Hero` |
+
+Types and values differ like this.
+
+| Variable created in a Blueprint | What loads with it | Reason |
+| --- | --- | --- |
+| Type `BP_Hero`, value left empty | `BP_Hero` | Type |
+| Type `UAnimMontage`, `AM_Heal` assigned | `AM_Heal` | Value (the type is a C++ class) |
+
+It is easy to miss that **just using a Blueprint as a type** creates a reference, even if the variable has no value.
+
+All three are **decided in advance**, in the editor or in code.\
+Loading by path while the game is running (`LoadClass`, `LoadSynchronous`) does not load anything ahead of time, so it is not a Hard Reference.
+
+Source : `PropertyClass` in `PropertyBaseObject.cpp` (type), `DefaultObject` in `EdGraphPin.cpp` (value assigned to a pin), `SuperStruct` in `Class.cpp` (inheritance), UE 5.8 engine source
+
+### [1 - 3]. Common Misconceptions
+
+**"Casting is expensive"**\
+The `Cast To` operation itself is not expensive. What is expensive is **loading the assets linked by Hard References into memory**.
+
+| | What it does | Cost |
+| --- | --- | --- |
+| The cast itself | Checks whether the object's class is the target class or a child of it (`IsA`) | Light |
+| Hard Reference | Loads the target Blueprint and every asset linked to it | As heavy as the linked assets |
+
+A `Cast To` node hard-references the target class.\
+So the assets load **when the Blueprint containing the node is loaded**, not when the cast runs. This is true even if the cast never runs.
+
+Source : `UObject::execDynamicCast` in `ScriptCore.cpp`, `TargetType` in `K2Node_DynamicCast.h`, UE 5.8 engine source
+
+**Casting to the parent C++ class**\
+Suppose a healing item, `BP_Potion`, calls the heal function of the player, `BP_Hero`.
+
+![Casting from BP_Potion to BP_Hero loads BP_Hero together with its mesh, montage and weapon. Casting to AHeroCharacter, the parent C++ class, does not load BP_Hero or its linked assets](/images/posts/unreal-hard-soft-reference/cast-target-en.webp)
+
+All you need is one heal function, but casting to `BP_Hero` brings in every asset that `BP_Hero` hard-references.\
+If you declare the function in the parent C++ class, casting to the parent works the same way, so **this Hard Reference is no longer needed.**
+
+```cpp
+UCLASS()
+class AHeroCharacter : public ACharacter
+{
+    GENERATED_BODY()
+
+public:
+    // Called by BP_Potion
+    UFUNCTION(BlueprintCallable, Category = "Hero")
+    void Heal(float Amount);
+
+protected:
+    // Declared in C++, implemented in BP_Hero
+    UFUNCTION(BlueprintImplementableEvent, Category = "Hero")
+    void OnHealed();
+
+    // Variable declared in C++, asset assigned in BP_Hero
+    UPROPERTY(EditDefaultsOnly, Category = "Hero")
+    TObjectPtr<UAnimMontage> HealMontage;
+};
+```
+
+| Nodes in `BP_Potion` | What loads with `BP_Potion` |
+| --- | --- |
+| `Cast To BP_Hero` → `Heal` | `BP_Hero` and its mesh, montage and weapon |
+| `Cast To HeroCharacter` → `Heal` | Nothing (only references a C++ class) |
+
+- Even when you cast to the parent, the actual object is still a `BP_Hero`. If `Heal` calls `OnHealed`, the implementation in `BP_Hero` runs.
+- `HealMontage` is a Hard Reference, but the asset is assigned in `BP_Hero`. Referencing `AHeroCharacter` alone does not load it.
+- If you assign an asset with `ConstructorHelpers` in the C++ constructor, the parent class references the asset and this advantage is lost.
+- If `BP_Hero` is already in memory for another reason, memory use does not change. The effect is large for targets that are not always loaded, such as bosses or actors in a specific level.
+
+**"Using an interface means no Hard References"**\
+If a parameter type of an interface function is a Blueprint class, a reference is created just the same.\
+Keep parameters to light types such as `Actor` or a C++ class.
+
+**"Hard References are bad"**\
+An asset that is always needed has to be in memory anyway, so a Hard Reference is simpler and safer.
+
+## 2. Soft Reference
+
+### [2 - 1]. A Path and a Weak Pointer
+
+`TSoftObjectPtr` holds two things inside.
+
+| What it holds | Role |
+| --- | --- |
+| `FSoftObjectPath` | The path of the asset |
+| `FWeakObjectPtr` | A weak pointer to the object if it is already loaded (cache) |
+
+`Get()` checks the weak pointer first and, if it is empty, uses the path to **look for the object in memory.**\
+If the object is not in memory, it just returns `nullptr`. It does not load anything.
+
+Source : `Get` in `PersistentObjectPtr.h`, UE 5.8 engine source
+
+**Why doesn't it protect the object from GC?**\
+GC follows references to find the objects in use and removes the ones that cannot be reached from anywhere.\
+Weak pointers do not count as references here. The engine source describes `FSoftObjectPtr`, the base of `TSoftObjectPtr`, like this.
+
+> It has no impact on if the object is garbage collected or not.
+
+Source : `FSoftObjectPtr` in `SoftObjectPtr.h`, UE 5.8 engine source
+
+| | Hard Reference | Soft Reference |
+| --- | --- | --- |
+| How it points to the object | `TObjectPtr` with `UPROPERTY` | The weak pointer inside |
+| Counted as a reference by GC | O | X |
+| When there are no other references | The object stays while its holder is alive | The object can be removed |
+| After the object is removed | - | The weak pointer is empty, but the path remains, so it can be loaded again |
+
+So if you want to keep using a loaded asset, you have to keep it yourself. Section 4 covers how.
+
+### [2 - 2]. Checking the State
+
+| Function | `true` when |
+| --- | --- |
+| `IsNull()` | The path is empty |
+| `IsPending()` | There is a path, but the object is not in memory |
+| `IsValid()` | The object is in memory |
+
+`IsPending()` does not mean "loading". It is `true` even if you never requested a load.\
+To check whether an asset has been assigned, use **`IsNull()`**, not `IsValid()`.\
+`IsValid()` is `false` if the asset has not been loaded yet, even when one is assigned.
+
+Source : `PersistentObjectPtr.h`, UE 5.8 engine source
+
+### [2 - 3]. TSoftObjectPtr and TSoftClassPtr
+
+| Type | Points to | Hard Reference equivalent |
+| --- | --- | --- |
+| `TSoftObjectPtr<T>` | Meshes, textures, data assets and so on | `TObjectPtr<T>` |
+| `TSoftClassPtr<T>` | Blueprint classes | `TSubclassOf<T>` |
+
+Use `TSoftClassPtr` when you need a **class**, such as an actor to spawn or an ability to grant.
+
+### [2 - 4]. Advantages and What You Have to Manage
+
+With a Hard Reference, the asset goes into memory not when an instance is created, but earlier, **when the class (Blueprint) is loaded**.\
+Even if you never create an instance, the asset is already in memory once the class is loaded.
+
+With a Soft Reference, the asset is not loaded with the class, and **you can load it when you want.**\
+In return, you have to do the loading that the engine used to do for you, so there is more to manage.
+
+| Advantage | What you have to manage |
+| --- | --- |
+| Loading the class does not put the asset in memory | Writing the sync / async loading code yourself |
+| You choose when to load | Making sure the asset is not used before loading finishes |
+| Assets you never use are never loaded | Handling load failures |
+| Assets you are done with are easy to unload | Keeping the asset from GC while you use it |
+
+## 3. Two Ways to Load
+
+A Soft Reference does not have to be loaded asynchronously. **Synchronous loading works too.**\
+A Soft Reference only means "not loaded automatically". Whether to load it synchronously or asynchronously is up to you.
+
+The synchronous load function, `LoadSynchronous`, is part of `TSoftObjectPtr`.
+
+```cpp
+UObject* LoadSynchronous(ELoadFlags LoadFlags = LOAD_None) const
+{
+    UObject* Asset = Get();
+    if (Asset == nullptr && !IsNull())
+    {
+        ToSoftObjectPath().TryLoad(nullptr, LoadFlags);
+
+        // TryLoad will have loaded this pointer if it is valid
+        Asset = Get();
+    }
+    return Asset;
+}
+```
+
+Source : `FSoftObjectPtr::LoadSynchronous` in `SoftObjectPtr.h`, UE 5.8 engine source
+
+If the asset is already in memory, it returns right away without loading. Only when it is not does it wait for the load to finish.
+
+### [3 - 1]. Sync and Async Loading Compared
+
+| | Sync load | Async load |
+| --- | --- | --- |
+| Function | `LoadSynchronous` | `RequestAsyncLoad` |
+| Game thread | Stops until the load finishes | Keeps running |
+| Where you get the result | Return value | Callback |
+| Blueprint node | `Load Asset Blocking` | `Async Load Asset` |
+
+### [3 - 2]. What to Check in an Async Load
+
+| Check | Reason |
+| --- | --- |
+| `IsNull()` | If the path is empty, the callback is not called |
+| Capturing `this` as a `TWeakObjectPtr` | The requesting object can go away while loading |
+| Checking the result of `Get()` | The callback is called **even if the load fails** |
+
+Even if the asset is already in memory, the callback is not called on the spot but on the **next tick**.\
+So you cannot use the asset right after requesting the load. Make sure nothing breaks while the asset is missing.
+
+Source : `StreamableManager.cpp`, UE 5.8 engine source
+
+## 4. How Long Does a Loaded Asset Stay?
+
+With both sync and async loading, GC can remove the loaded asset if nothing references it.\
+Async loading adds one more thing: a **handle**.
+
+| How you load | What you get back | Does it protect the asset? |
+| --- | --- | --- |
+| Sync (`LoadSynchronous`) | A pointer to the asset | X |
+| Async (`RequestAsyncLoad`) | A handle | O (while the handle is alive) |
+
+### [4 - 1]. The Handle of an Async Load
+
+`RequestAsyncLoad` returns a `TSharedPtr<FStreamableHandle>`.\
+**While this handle is alive**, the loaded asset is protected from GC.
+
+![Timeline from an async load request to GC. If you do not store the handle, the asset can be collected after the callback ends when there are no other references. If you store the handle or keep the asset in a UPROPERTY, you can keep using it](/images/posts/unreal-hard-soft-reference/handle-lifetime-en.webp)
+
+Not storing the returned handle does not cancel the load.\
+The engine holds the handle while loading and keeps it until the callback ends.\
+Once the callback ends, the handle goes away, and an asset that nothing else references can be removed at the next GC.
+
+A mesh passed to a component with `SetStaticMesh` inside the callback is not removed, because the component references it with a `UPROPERTY`.
+
+Source : `StreamableManager.cpp`, `StaticMesh` in `StaticMeshComponent.h`, UE 5.8 engine source
+
+### [4 - 2]. If You Keep Using the Asset
+
+If you will need the asset later, you have to keep it yourself.
+
+```cpp
+// 1. Keep the loaded object in a UPROPERTY
+UPROPERTY(Transient)
+TObjectPtr<UAnimMontage> LoadedMontage;
+
+// 2. Keep the handle as a member
+TSharedPtr<FStreamableHandle> LoadHandle;
+```
+
+For option 1, set the variable in the callback that is called when the async load finishes.
+
+```cpp
+// HealMontage : TSoftObjectPtr<UAnimMontage>
+void AHeroCharacter::OnLoadComplete()
+{
+    LoadedMontage = HealMontage.Get();
+}
+```
+
+Either one is enough. If you loaded several assets at once, managing them with a single handle is simpler.\
+When you are done, clear the variable or call `ReleaseHandle()` so that the asset can be unloaded.
+
+`LoadSynchronous` returns the asset right away without a callback, so keep the return value in the same way.
+
+## 5. Things to Watch When Packaging
+
+Cooking is the step that picks the assets the game needs and puts them in the package.\
+Soft References are recorded as dependencies too, so an asset assigned to a `UPROPERTY` is included automatically.
+
+However, cooking cannot know about **paths built from strings in code**.
+
+```cpp
+// This code alone does not include the asset in the package
+const FSoftObjectPath Path(FString::Printf(TEXT("/Game/Items/DA_Item_%d.DA_Item_%d"), ItemId, ItemId));
+```
+
+To include such assets, add their folder to `Additional Asset Directories to Cook` in the project settings, or register them as Primary Assets in the `AssetManager`.
+
+Source : `PackageHarvester.cpp`, `CookRequestCluster.cpp`, `ProjectPackagingSettings.h`, UE 5.8 engine source
+
+## 6. How to Check References
+
+Select an asset in the Content Browser and use these tools.
+
+| Tool | Shortcut | What it shows |
+| --- | --- | --- |
+| Reference Viewer | `Alt + Shift + R` | Which assets reference which |
+| Size Map | `Alt + Shift + M` | Approximate total size, including assets linked by Hard References |
+
+### [6 - 1]. Telling Hard and Soft Apart in the Reference Viewer
+
+1. Right-click an asset in the Content Browser and choose `Reference Viewer...`.
+2. The selected asset appears in the center. **On the left are the assets that reference it**, and **on the right are the assets it references**.
+3. The line color tells you the kind of reference.
+
+| Line color | Kind of reference |
+| --- | --- |
+| Close to white | Hard Reference |
+| Purple | Soft Reference |
+| Darker versions of the two | Editor-only reference |
+
+![The mannequin mesh opened in the Reference Viewer. On the left, BP_Enemy_Hard and BP_Hero connect to the mesh with white lines and BP_Enemy_Soft with a purple line. On the right, the mesh connects with white lines to the materials, skeleton and physics asset it references](/images/posts/unreal-hard-soft-reference/reference-viewer.webp)
+
+This is the mannequin mesh (`SKM_Manny_Simple`).\
+The lines from `BP_Enemy_Hard` and `BP_Hero`, which hard-reference the mesh, are white, and the line from `BP_Enemy_Soft`, which soft-references it, is purple.
+
+If the colors are hard to tell apart, you can show only one kind.
+
+| Shortcut | Action |
+| --- | --- |
+| `S` | Show / hide Soft References |
+| `H` | Show / hide Hard References |
+| `D` / `Shift + D` | Show the right side (assets this one references) deeper / shallower |
+| `R` / `Shift + R` | Show the left side (assets that reference this one) deeper / shallower |
+
+If you hide Soft References with `S` and increase the depth with `D`, **the assets that load together with this asset** remain on the right.\
+If you see an asset you did not expect, check whether a link along the way can be changed to a Soft Reference.
+
+### [6 - 2]. Checking the Size with the Size Map
+
+The Size Map only follows Hard References, so it is handy for comparing the size before and after switching to a Soft Reference.
+
+I compared Blueprints made with the mannequin mesh (`SKM_Manny_Simple`) from the UE 5.8 templates.\
+`BP_Hero` is a character Blueprint that uses this mesh.
+
+**Hard Reference** (`BP_Enemy_Hard`) : 17 assets including the mesh, materials and textures, 40.5 MiB
+
+![Size Map of BP_Enemy_Hard. 17 assets, including a 15.1 MiB mesh and a 20 MiB texture, add up to 40.5 MiB](/images/posts/unreal-hard-soft-reference/size-map-hard.webp)
+
+**Soft Reference** (`BP_Enemy_Soft`) : only itself, 25.2 KiB
+
+![Size Map of BP_Enemy_Soft. Only one Blueprint, 25.2 KiB](/images/posts/unreal-hard-soft-reference/size-map-soft.webp)
+
+I also compared different ways of making the variable.
+
+| Blueprint | Variable | Total size with linked assets |
+| --- | --- | --- |
+| `BP_Enemy_Hard` | Hard variable with the mesh assigned | 40.51 MB (17 assets) |
+| `BP_Enemy_Soft` | Soft variable with the mesh assigned | **0.02 MB (1 asset)** |
+| `BP_Potion_Blueprint` | Type `BP_Hero`, value empty | 40.53 MB (18 assets) |
+| `BP_Potion_Parent` | Type `Character`, value empty | **0.02 MB (1 asset)** |
+
+- With the same mesh, switching to a Soft Reference leaves only the Blueprint's own size.
+- Even with an empty value, if the type is `BP_Hero`, everything down to the mesh comes along.
+- If you change the type to the parent C++ class, nothing comes along.
+
+Loading the Blueprints one by one and checking memory gave the same result. The two at 40 MB loaded the mesh with them, and the two at 0.02 MB did not.
+
+How it was measured : followed the hard dependencies to the end in the asset registry and added up the asset file sizes (UE 5.8.4). These are sizes before compression and cooking, so they differ from the memory a real game uses.
+
+Source : `AssetManagerEditorCommands.cpp`, `ReferenceViewerSchema.cpp`, `EdGraph_ReferenceViewer.cpp`, `SSizeMap.cpp`, UE 5.8 engine source
+
+## Summary
+
+| Situation | Choice |
+| --- | --- |
+| Assets that are always needed (player mesh, default input settings) | Hard |
+| Assets that are large or needed only sometimes (bosses, skins, cutscenes) | Soft |
+| Lists where only a few entries are used (items, weapons) | Soft |
+| Soft Reference, needed on the very next line | Sync load |
+| Soft Reference, a short delay is fine and **responsiveness matters** (the game must not hitch while loading) | Async load |
+
+- A Hard Reference loads every linked asset to the end of the chain.
+- A Soft Reference lets you load when you want, but you have to manage loading and keeping the asset yourself.
+- A Soft Reference can also be loaded synchronously with `LoadSynchronous`.
+- To keep using an asset you loaded asynchronously, keep it in a `UPROPERTY` or with a handle.
+
+The differences between pointer types are covered in [Unreal Smart Pointers](/en/blog/unreal-smart-pointers).
+
+## References
+
+- [Referencing Assets - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/referencing-assets-in-unreal-engine)
+- [Asynchronous Asset Loading - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/asynchronous-asset-loading-in-unreal-engine)
+- [Asset Management - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/asset-management-in-unreal-engine)
+- [Reference Viewer - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/reference-viewer-in-unreal-engine)
+- UE 5.8 engine source `SoftObjectPtr.h`, `PersistentObjectPtr.h`, `StreamableManager.cpp`
