@@ -156,8 +156,7 @@ AMyAIController::AMyAIController(const FObjectInitializer& ObjectInitializer)
 | RVO | 0.012ms | `stat AI`의 `Avoidance Time` |
 | Detour Crowd | 0.10ms | `stat AICrowd`의 `Nav Tick: crowd simulation` |
 
-Detour Crowd가 약 8배 걸리지만, 60fps의 한 프레임(16.7ms)에서는 1%가 되지 않습니다.\
-Detour Crowd의 시간에는 회피뿐 아니라 경로를 따라가는 계산도 들어 있습니다.
+Detour Crowd는 내비메시 이동 관련 비용도 포함됩니다.
 
 아래는 Unreal Insights에서 한 프레임을 같은 배율로 확대한 화면입니다.\
 표는 4초 동안의 평균이고 화면은 한 프레임이라 값이 조금 다릅니다.
@@ -178,8 +177,7 @@ Detour Crowd의 시간에는 회피뿐 아니라 경로를 따라가는 계산�
 | 내비메시 밖으로 나가면 안 됨 | Detour Crowd |
 | 넓은 곳에서 가볍게 비키면 충분함 | RVO |
 
-유닛 20개가 마주 달리는 상황 하나를 본 결과입니다.\
-유닛이 더 많다면 콘솔 명령 `stat AI`와 `stat AICrowd`로 비용을 다시 확인해야 합니다.
+유닛 20개가 마주 달리는 상황 하나를 본 결과입니다.
 
 영상에서 바닥에 보이는 선은 `DrawDebugHelpers.h`의 함수로 매 프레임 그렸습니다.
 
