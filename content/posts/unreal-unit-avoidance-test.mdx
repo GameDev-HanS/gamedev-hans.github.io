@@ -159,6 +159,17 @@ AMyAIController::AMyAIController(const FObjectInitializer& ObjectInitializer)
 Detour Crowd가 약 8배 걸리지만, 60fps의 한 프레임(16.7ms)에서는 1%가 되지 않습니다.\
 Detour Crowd의 시간에는 회피뿐 아니라 경로를 따라가는 계산도 들어 있습니다.
 
+아래는 Unreal Insights에서 한 프레임을 같은 배율로 확대한 화면입니다.\
+표는 4초 동안의 평균이고 화면은 한 프레임이라 값이 조금 다릅니다.
+
+**RVO** : 캐릭터의 `CharacterMovementComponent`마다 계산합니다. 유닛 20개가 2번씩, 40번을 합쳐 10.3µs입니다.
+
+![Unreal Insights에서 본 RVO의 한 프레임. 캐릭터마다 아주 짧은 Avoidance Time이 흩어져 있고, Timers 창에는 Count 40, Incl 10.3µs로 나옴](/images/posts/unreal-unit-avoidance-test/insights-rvo.webp)
+
+**Detour Crowd** : `CrowdManager`에서 모든 유닛을 1번에 계산합니다. 101µs입니다.
+
+![Unreal Insights에서 본 Detour Crowd의 한 프레임. Nav Tick: crowd simulation이 하나의 긴 막대로 있고, Timers 창에는 Count 1, Incl 101µs로 나옴](/images/posts/unreal-unit-avoidance-test/insights-detour-crowd.webp)
+
 ### [3 - 3]. 무엇을 쓸까
 
 | 상황 | 추천 |
