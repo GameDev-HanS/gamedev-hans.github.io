@@ -1,0 +1,336 @@
+---
+title: "Unreal Plugins and Modules: How They Relate and How to Connect Them with Git"
+summary: |-
+  Written with the help of AI
+  Topic, structure, review and revisions : human
+history:
+  - { date: 2027-01-01, note: First published }
+---
+
+## Overview
+
+A **Module** is the unit in which C++ code is built and loaded.\
+A **Plugin** bundles modules and content into a unit that each project can turn on or off.\
+Modules belong to a project or a plugin, and each can have several of them.
+
+![The MyGame project has a game module and game content. The MyFramework plugin has a Runtime module, an Editor module, and plugin content. A dependency arrow goes from the game module to the plugin's module. As build results, the editor produces one DLL per module, while Shipping puts the game module and the Runtime module into a single executable and leaves out the Editor module](/images/posts/unreal-plugins-and-modules/overview-en.webp)
+
+| | Module | Plugin |
+| --- | --- | --- |
+| Unit of | Building and loading code | Turning features on and off |
+| Contains | C++ code | Several modules and content |
+| Settings file | `Name.Build.cs` | `Name.uplugin` |
+| Location | `Source` of a project or plugin | `Plugins` of a project or the engine |
+| Exists on its own | X (belongs to a project, a plugin, or the engine) | O |
+
+A plugin can also contain only content, with no modules.
+
+## 1. Module
+
+### [1 - 1]. What Makes Up a Module
+
+```text
+Source/MyGame/
+├ MyGame.Build.cs    List of modules it depends on
+├ Public/            Headers open to other modules
+└ Private/           Code used only inside the module
+```
+
+`Build.cs` lists the other modules this module uses.
+
+```csharp
+public class MyGame : ModuleRules
+{
+    public MyGame(ReadOnlyTargetRules Target) : base(Target)
+    {
+        PublicDependencyModuleNames.AddRange(new string[]
+        {
+            "Core", "CoreUObject", "Engine", "MyFramework"
+        });
+
+        PrivateDependencyModuleNames.AddRange(new string[]
+        {
+            "Slate", "SlateCore"
+        });
+    }
+}
+```
+
+| List | When to use it |
+| --- | --- |
+| `PublicDependencyModuleNames` | A `.h` in the `Public` folder includes that module's headers |
+| `PrivateDependencyModuleNames` | Only `.cpp` files or a `.h` in the `Private` folder include them |
+
+The official documentation recommends Private where possible, since it can reduce compile times.
+
+Source : Epic Games documentation `Unreal Engine Modules`, `ModuleRules.cs`, UE 5.8 engine source
+
+### [1 - 2]. In the Editor, Each Module Becomes a DLL
+
+The same modules are put together differently depending on the build target.
+
+| Build target | Link type | Result |
+| --- | --- | --- |
+| Editor | Modular | One DLL per module |
+| Game | Monolithic | All modules in one executable |
+
+So functions and classes that other modules call need an **export macro** such as `MYFRAMEWORK_API`.
+
+```cpp
+// Other modules can call this
+MYFRAMEWORK_API int32 GetFrameworkVersion();
+
+// The header is visible, but calling this from another module is a link error in an editor build
+int32 GetInternalVersion();
+```
+
+Without the macro, an editor build compiles and then fails at the final link step.\
+A function without the macro is not exported from its DLL, so the calling side **cannot find where the function is implemented**.
+
+```text
+error LNK2019: unresolved external symbol "int __cdecl GetInternalVersion(void)"
+```
+
+When you see `LNK2019`, check the `_API` macro and the module list in `Build.cs` first.
+
+Source : `LinkType` in `TargetRules.cs`, `ModuleApiDefine` in `UEBuildModule.cs`, UE 5.8 engine source
+
+### [1 - 3]. Module Types
+
+Each module uses `Type` to set **which builds it goes into**.
+
+| `Type` | Editor | Game (Development) | Game (Shipping) | Example |
+| --- | --- | --- | --- | --- |
+| `Runtime` | O | O | O | Game code |
+| `DeveloperTool` | O | O | X | Console commands, debugging tools |
+| `Editor` | O | X | X | Editor menus, asset editing tools |
+
+By default, DebugGame behaves like Development, and Test behaves like Shipping.
+
+You change `Type` under `Modules` in the settings file of the project or plugin that owns the module.
+
+| Module | File to edit | What the file is |
+| --- | --- | --- |
+| Game module | `MyGame.uproject` | The project's settings file, at the root of the project folder |
+| Plugin module | `MyFramework.uplugin` | The plugin's settings file, at the root of the plugin folder |
+
+In `MyGame.uproject`, it looks like this.
+
+```json
+"Modules": [
+  { "Name": "MyGame", "Type": "Runtime", "LoadingPhase": "Default" },
+  { "Name": "MyGameEditor", "Type": "Editor", "LoadingPhase": "Default" }
+]
+```
+
+Putting editor-only code in a `Runtime` module causes problems when you package the game.\
+Keeping tools in a separate module keeps tool code out of the game you ship.
+
+Source : `EHostType` in `ModuleDescriptor.h`, `bBuildDeveloperTools` in `TargetRules.cs`, UE 5.8 engine source
+
+### [1 - 4]. When a Module Starts: LoadingPhase
+
+When a module is loaded, its `StartupModule` is called.\
+`LoadingPhase`, on the same line as `Type`, sets **when it is loaded**.
+
+| `LoadingPhase` (earliest first) | When it is loaded |
+| --- | --- |
+| `PostConfigInit` | Right after the config system is ready, before the engine is fully initialized |
+| `PreLoadingScreen` | Before the loading screen appears |
+| `PreDefault` | Right before `Default` |
+| `Default` | The default point, used by most modules |
+| `PostDefault` | Right after `Default` |
+| `PostEngineInit` | After the engine has been initialized |
+| `None` | Not loaded automatically |
+
+**In the same phase, the project's modules are loaded before the plugins' modules.**
+
+```cpp
+// Excerpt from LaunchEngineLoop.cpp (only line breaks added)
+if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Default)
+    || !IPluginManager::Get().LoadModulesForEnabledPlugins(ELoadingPhase::Default))
+{
+    return false;
+}
+```
+
+These are the logged results from a project whose game module depends on a plugin.
+
+| Plugin's `LoadingPhase` | `StartupModule` order |
+| --- | --- |
+| `Default` (same as the game module) | Game module → plugin |
+| `PreDefault` | Plugin → game module |
+
+Source : `ELoadingPhase` in `ModuleDescriptor.h`, `LoadStartupModules` in `LaunchEngineLoop.cpp`, UE 5.8 engine source
+
+### [1 - 5]. Starting a Dependency First
+
+A module does not start first just because another module depends on it.\
+As in `[1 - 4]`, if the game module and the plugin are both `Default`, the game module starts first.\
+The game module can still call the plugin's functions, but any values the plugin prepares in `StartupModule` are empty.
+
+With `LoadModuleChecked`, you can make another module start first.
+
+```cpp
+void FMyGameModule::StartupModule()
+{
+    // Moves to the next line after MyFramework's StartupModule has finished
+    FModuleManager::LoadModuleChecked<IModuleInterface>(TEXT("MyFramework"));
+}
+```
+
+If the module does not exist, this stops with an error, so it is also **a dependency on that module**.\
+Because it looks the module up by name, the build does not stop you even if the direction is wrong.\
+Make sure a higher-level module does not load a lower-level one (see `[3 - 1]`).
+
+Source : `LoadModuleChecked` in `ModuleManager.h`, UE 5.8 engine source
+
+## 2. Plugin
+
+### [2 - 1]. The uplugin File
+
+The engine recognizes a plugin by finding its `.uplugin` file.\
+This file lists **the modules in the plugin** and **the other plugins it needs**.
+
+```json
+{
+  "FileVersion": 3,
+  "VersionName": "1.0",
+  "FriendlyName": "MyFramework",
+  "CanContainContent": true,
+  "Modules": [
+    { "Name": "MyFramework", "Type": "Runtime", "LoadingPhase": "Default" },
+    { "Name": "MyFrameworkTool", "Type": "DeveloperTool", "LoadingPhase": "Default" }
+  ],
+  "Plugins": [
+    { "Name": "CommonUI", "Enabled": true }
+  ]
+}
+```
+
+One plugin can contain several modules.\
+To include content in a plugin, `CanContainContent` must be `true`.
+
+Source : Epic Games documentation `Plugins in Unreal Engine`, `PluginDescriptor.h`, UE 5.8 engine source
+
+### [2 - 2]. Dependencies Go in Two Places
+
+**Enabling** a plugin and **using its modules in code** are written separately.
+
+| What you want to do | Where to write it |
+| --- | --- |
+| Enable a plugin in a project | `Plugins` in `.uproject` |
+| Enable another plugin from a plugin | `Plugins` in `.uplugin` |
+| Use another module in a module's C++ code | The dependency lists in `Build.cs` |
+
+Even with the plugin enabled, C++ code cannot use a module that is not listed in `Build.cs`.
+
+## 3. Dependency Direction
+
+### [3 - 1]. Higher Levels Do Not Reference Lower Levels
+
+Closer to the engine is higher, and closer to the game is lower.\
+**Higher-level plugins and modules must not reference lower-level ones.**\
+A lower level can reference a higher level, and modules on the same level can reference each other.
+
+The engine has to build without any project, so engine modules cannot reference project modules.
+
+![Dependency arrows go from the game module to the project plugin, the engine plugin, and the engine module in that order. In the reverse direction, UnrealBuildTool blocks references from the engine to the project, but does not block references from a project plugin to a game module](/images/posts/unreal-plugins-and-modules/dependency-direction-en.webp)
+
+Source : Epic Games documentation `Plugins in Unreal Engine`, `RulesScope.cs`, UE 5.8 engine source
+
+### [3 - 2]. What If a Project Plugin References a Game Module?
+
+I made a small project and built each case.
+
+| Test | Result |
+| --- | --- |
+| Game module → plugin | Succeeds |
+| Game module ↔ plugin (both ways) | Fails with a `Circular dependency` error |
+| Plugin → game module | **Succeeds** |
+| Building only the plugin above (`BuildPlugin`) | Fails with a `Could not find definition for module` error |
+
+The third case is the trap.\
+UnrealBuildTool treats the project's plugins and game modules as **the same level**, called `Project`.\
+So a plugin that references a game module still builds inside the project.
+
+But if you move that plugin to another project, the game module is missing and it cannot build.\
+For a plugin you want to reuse, you have to **keep this direction yourself**, and you can check it by building the plugin alone.
+
+```text
+RunUAT.bat BuildPlugin -Plugin=<path to uplugin> -Package=<output folder>
+```
+
+Source : `CreateProjectRulesAssembly` in `RulesCompiler.cs`, `UEBuildTarget.cs`, UE 5.8 engine source
+
+## 4. Connecting an Existing Plugin with Git
+
+If you copy a plugin into every project, the copies drift apart as you edit them.\
+So keep the plugin in its own git repository, and connect it to the game project as a **submodule**.\
+A submodule is a way to put one repository inside another.
+
+### [4 - 1]. Prepare the Plugin Repository
+
+Place the `.uplugin` file at the root of the repository.
+
+```text
+MyFramework (plugin repository)
+├─ MyFramework.uplugin
+├─ Source
+└─ Content
+```
+
+### [4 - 2]. Connect It to the Game Project
+
+Run this in the root folder of the game project.
+
+```text
+git submodule add -b main <plugin repository URL> Plugins/MyFramework
+git commit -m "Connect the MyFramework plugin"
+```
+
+The commit contains two things.
+
+| Item | Contents |
+| --- | --- |
+| `.gitmodules` | The plugin repository's URL and the folder to put it in |
+| `Plugins/MyFramework` | Not the plugin's code, but **the ID of the commit in use** |
+
+From here it works like any other plugin. List it in `.uproject` and `Build.cs` as in `[2 - 2]`.
+
+### [4 - 3]. Commit an Updated Plugin to the Game Repository
+
+Even when the plugin repository changes, the game project keeps using the recorded commit.\
+Get the updated plugin, then commit the new commit ID to the game repository.
+
+```text
+# Get the plugin's latest commit
+git submodule update --remote Plugins/MyFramework
+
+# Commit the new commit ID to the game repository
+git add Plugins/MyFramework
+git commit -m "Update MyFramework"
+```
+
+Source : Git documentation `git-submodule`, Pro Git `Git Tools - Submodules`
+
+## Summary
+
+| Situation | Choice |
+| --- | --- |
+| Features used in several projects | Plugin |
+| Code used only in this game | Game module |
+| Code needed only in the editor or during development | A separate `Editor` or `DeveloperTool` module |
+
+- A module is the unit for building code, and a plugin bundles modules and content into a unit you turn on or off.
+- Dependencies go from the game module to the plugin, and from the plugin to the engine.
+- The build does not stop a project plugin from referencing a game module. Build the plugin alone to check.
+- Keep a plugin used in several projects in its own repository, and connect it as a submodule.
+
+## References
+
+- [Plugins - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/plugins-in-unreal-engine)
+- [Unreal Engine Modules - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-modules)
+- [git-submodule - Git](https://git-scm.com/docs/git-submodule)
+- [Git Tools - Submodules - Pro Git](https://git-scm.com/book/en/v2/Git-Tools-Submodules)
+- UE 5.8 engine source `ModuleDescriptor.h`, `RulesCompiler.cs`, `LaunchEngineLoop.cpp`, `ModuleManager.h`
