@@ -1,5 +1,5 @@
 ---
-title: "언리얼 Plugin과 Module: 관계와 Git으로 연결하는 방법"
+title: "언리얼 Plugin과 Module: 관계와 게임 프로젝트에 플러그인 연결"
 date: 2027-01-01
 time: "15:30"
 summary: |-
@@ -191,7 +191,36 @@ void FMyGameModule::StartupModule()
 
 ## 2. Plugin
 
-### [2 - 1]. uplugin 파일
+### [2 - 1]. 에디터에서 플러그인 만들기
+
+에디터 메뉴의 `Edit → Plugins`를 열고 왼쪽 위의 `Add`를 누릅니다.
+
+![에디터의 Plugins 창. 왼쪽 위의 Add 버튼을 빨간 테두리로 표시함](/images/posts/unreal-plugins-and-modules/editor-add-plugin.webp)
+
+템플릿과 이름을 정하고 `Create Plugin`을 누릅니다.\
+코드가 있는 플러그인은 `Blank`, 콘텐츠만 담을 플러그인은 `Content Only`를 고릅니다.
+
+![New Plugin 창. Blank 템플릿, MyFramework라고 적은 이름 칸, Create Plugin 버튼을 빨간 테두리로 표시함](/images/posts/unreal-plugins-and-modules/editor-new-plugin.webp)
+
+빌드가 끝나면 `Project` 분류에 플러그인이 추가되고, 바로 켜진 상태가 됩니다.
+
+![Plugins 창에 Project 분류가 생기고 MyFramework 플러그인이 체크된 상태로 추가됨](/images/posts/unreal-plugins-and-modules/editor-plugin-added.webp)
+
+`Blank`로 만들면 이 파일들이 생깁니다.
+
+```text
+MyGame/Plugins/MyFramework/
+├ MyFramework.uplugin
+├ Resources/Icon128.png
+└ Source/MyFramework/
+  ├ MyFramework.Build.cs
+  ├ Public/MyFramework.h
+  └ Private/MyFramework.cpp
+```
+
+출처 : UE 5.8 엔진 소스 `SNewPluginWizard.cpp`
+
+### [2 - 2]. uplugin 파일
 
 엔진은 `.uplugin` 파일을 찾아 플러그인을 인식합니다.\
 이 파일에 **플러그인이 가진 모듈**과 **필요한 다른 플러그인**을 적습니다.
@@ -217,17 +246,20 @@ void FMyGameModule::StartupModule()
 
 출처 : Epic Games 문서 `Plugins in Unreal Engine`, UE 5.8 엔진 소스 `PluginDescriptor.h`
 
-### [2 - 2]. 의존은 두 곳에 적는다
+### [2 - 3]. 의존은 두 곳에 적는다
 
 플러그인을 **켜는 것**과 그 안의 모듈을 **코드에서 쓰는 것**은 따로 적습니다.
 
 | 하려는 일 | 적는 곳 |
 | --- | --- |
-| 프로젝트에서 플러그인을 켜기 | `.uproject`의 `Plugins` |
+| 프로젝트에서 엔진 플러그인을 켜기 | `.uproject`의 `Plugins` |
 | 플러그인에서 다른 플러그인을 켜기 | `.uplugin`의 `Plugins` |
 | 모듈의 C++ 코드에서 다른 모듈을 사용 | `Build.cs`의 의존 목록 |
 
+프로젝트의 `Plugins` 폴더에 있는 플러그인은 **기본으로 켜져 있어** `.uproject`에 적지 않아도 됩니다.\
 플러그인을 켜도 `Build.cs`에 모듈을 적지 않으면 C++ 코드에서 사용할 수 없습니다.
+
+출처 : UE 5.8 엔진 소스 `PluginManager.cpp`의 `IsEnabledByDefault`
 
 ## 3. 의존 방향
 
@@ -300,7 +332,8 @@ git commit -m "MyFramework 플러그인 연결"
 | `.gitmodules` | 플러그인 저장소의 주소와 넣을 폴더 |
 | `Plugins/MyFramework` | 플러그인의 코드가 아니라 **사용하는 커밋의 번호** |
 
-그다음은 일반 플러그인과 같습니다. `[2 - 2]`처럼 `.uproject`와 `Build.cs`에 적습니다.
+그다음은 일반 플러그인과 같습니다.\
+C++ 코드에서 사용하려면 `[2 - 3]`처럼 `Build.cs`에 모듈을 적습니다.
 
 ### [4 - 3]. 변경된 플러그인을 게임 저장소에 커밋하기
 
@@ -337,4 +370,4 @@ git commit -m "MyFramework 업데이트"
 - [언리얼 엔진 모듈 - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-modules?lang=ko)
 - [git-submodule - Git](https://git-scm.com/docs/git-submodule)
 - [Git 도구 - 서브모듈 - Pro Git](https://git-scm.com/book/ko/v2/Git-%EB%8F%84%EA%B5%AC-%EC%84%9C%EB%B8%8C%EB%AA%A8%EB%93%88)
-- UE 5.8 엔진 소스 `ModuleDescriptor.h`, `RulesCompiler.cs`, `LaunchEngineLoop.cpp`, `ModuleManager.h`
+- UE 5.8 엔진 소스 `ModuleDescriptor.h`, `RulesCompiler.cs`, `LaunchEngineLoop.cpp`, `ModuleManager.h`, `PluginManager.cpp`, `SNewPluginWizard.cpp`

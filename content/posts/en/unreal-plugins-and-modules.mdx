@@ -1,5 +1,5 @@
 ---
-title: "Unreal Plugins and Modules: How They Relate and How to Connect Them with Git"
+title: "Unreal Plugins and Modules: How They Relate and Connecting a Plugin to a Game Project"
 summary: |-
   Written with the help of AI
   Topic, structure, review and revisions : human
@@ -187,7 +187,36 @@ Source : `LoadModuleChecked` in `ModuleManager.h`, UE 5.8 engine source
 
 ## 2. Plugin
 
-### [2 - 1]. The uplugin File
+### [2 - 1]. Creating a Plugin in the Editor
+
+Open `Edit → Plugins` in the editor menu and click `Add` at the top left.
+
+![The editor's Plugins window, with the Add button at the top left outlined in red](/images/posts/unreal-plugins-and-modules/editor-add-plugin.webp)
+
+Choose a template and a name, then click `Create Plugin`.\
+Choose `Blank` for a plugin with code, or `Content Only` for a plugin that only contains content.
+
+![The New Plugin window, with the Blank template, the name field containing MyFramework, and the Create Plugin button outlined in red](/images/posts/unreal-plugins-and-modules/editor-new-plugin.webp)
+
+When the build finishes, the plugin is added under the `Project` category and is already enabled.
+
+![The Plugins window now has a Project category, and the MyFramework plugin is added with its box checked](/images/posts/unreal-plugins-and-modules/editor-plugin-added.webp)
+
+The `Blank` template creates these files.
+
+```text
+MyGame/Plugins/MyFramework/
+├ MyFramework.uplugin
+├ Resources/Icon128.png
+└ Source/MyFramework/
+  ├ MyFramework.Build.cs
+  ├ Public/MyFramework.h
+  └ Private/MyFramework.cpp
+```
+
+Source : `SNewPluginWizard.cpp`, UE 5.8 engine source
+
+### [2 - 2]. The uplugin File
 
 The engine recognizes a plugin by finding its `.uplugin` file.\
 This file lists **the modules in the plugin** and **the other plugins it needs**.
@@ -213,17 +242,20 @@ To include content in a plugin, `CanContainContent` must be `true`.
 
 Source : Epic Games documentation `Plugins in Unreal Engine`, `PluginDescriptor.h`, UE 5.8 engine source
 
-### [2 - 2]. Dependencies Go in Two Places
+### [2 - 3]. Dependencies Go in Two Places
 
 **Enabling** a plugin and **using its modules in code** are written separately.
 
 | What you want to do | Where to write it |
 | --- | --- |
-| Enable a plugin in a project | `Plugins` in `.uproject` |
+| Enable an engine plugin in a project | `Plugins` in `.uproject` |
 | Enable another plugin from a plugin | `Plugins` in `.uplugin` |
 | Use another module in a module's C++ code | The dependency lists in `Build.cs` |
 
+Plugins in the project's `Plugins` folder are **enabled by default**, so you do not need to list them in `.uproject`.\
 Even with the plugin enabled, C++ code cannot use a module that is not listed in `Build.cs`.
+
+Source : `IsEnabledByDefault` in `PluginManager.cpp`, UE 5.8 engine source
 
 ## 3. Dependency Direction
 
@@ -296,7 +328,8 @@ The commit contains two things.
 | `.gitmodules` | The plugin repository's URL and the folder to put it in |
 | `Plugins/MyFramework` | Not the plugin's code, but **the ID of the commit in use** |
 
-From here it works like any other plugin. List it in `.uproject` and `Build.cs` as in `[2 - 2]`.
+From here it works like any other plugin.\
+To use it in C++ code, list its module in `Build.cs` as in `[2 - 3]`.
 
 ### [4 - 3]. Commit an Updated Plugin to the Game Repository
 
@@ -333,4 +366,4 @@ Source : Git documentation `git-submodule`, Pro Git `Git Tools - Submodules`
 - [Unreal Engine Modules - Epic Games](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-modules)
 - [git-submodule - Git](https://git-scm.com/docs/git-submodule)
 - [Git Tools - Submodules - Pro Git](https://git-scm.com/book/en/v2/Git-Tools-Submodules)
-- UE 5.8 engine source `ModuleDescriptor.h`, `RulesCompiler.cs`, `LaunchEngineLoop.cpp`, `ModuleManager.h`
+- UE 5.8 engine source `ModuleDescriptor.h`, `RulesCompiler.cs`, `LaunchEngineLoop.cpp`, `ModuleManager.h`, `PluginManager.cpp`, `SNewPluginWizard.cpp`
