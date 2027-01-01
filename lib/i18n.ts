@@ -53,6 +53,13 @@ export const UI = {
     noSearchResults: "검색 결과가 없습니다.",
     searchLoading: "검색 준비 중…",
     searchError: "검색 데이터를 불러오지 못했습니다. 다시 입력해 보세요.",
+    // 글 목록 페이지 번호 (v1.2.4)
+    pagination: {
+      nav: "글 목록 페이지",
+      prev: "이전 페이지",
+      next: "다음 페이지",
+      page: (n: number) => `${n}페이지`,
+    },
     history: "히스토리",
     toc: "목차",
     updated: (date: string) => `수정 ${date}`,
@@ -128,6 +135,12 @@ export const UI = {
     noSearchResults: "No matching posts.",
     searchLoading: "Preparing search…",
     searchError: "Couldn't load search data. Please try typing again.",
+    pagination: {
+      nav: "Post list pages",
+      prev: "Previous page",
+      next: "Next page",
+      page: (n: number) => `Page ${n}`,
+    },
     history: "History",
     toc: "Contents",
     updated: (date: string) => `Updated ${date}`,

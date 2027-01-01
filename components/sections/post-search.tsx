@@ -1,9 +1,11 @@
 "use client"
 
-import { useMemo, useRef, useState, type ReactNode } from "react"
+import { Suspense, useMemo, useRef, useState, type ReactNode } from "react"
+import { useSearchParams } from "next/navigation"
 import { SearchIcon, XIcon } from "lucide-react"
 
 import { Reveal } from "@/components/shared/motion/reveal"
+import { Pagination } from "@/components/shared/pagination"
 import { Input } from "@/components/ui/input"
 import { STAGGER } from "@/lib/motion"
 import { UI, type Locale } from "@/lib/i18n"
@@ -17,6 +19,10 @@ type IndexState =
   | { status: "ready"; entries: Map<string, SearchIndexEntry> }
 
 const COLUMNS = 3
+/** 한 페이지에 보여 주는 글 수 */
+const PAGE_SIZE = 12
+
+type PostSearchProps = { items: SearchItem[]; indexUrl: string; locale?: Locale }
 
 const normalize = (value: string) => value.normalize("NFC").toLowerCase()
 
@@ -32,20 +38,32 @@ function matches(entry: SearchIndexEntry, terms: string[]): boolean {
 // 블로그 목록 검색바 + 글 카드 그리드. 지금 보고 있는 보기(전체·분류)의 글 안에서 찾습니다.
 // 검색할 본문은 페이지에 넣지 않고, 검색창에 처음 포커스하거나 입력할 때 indexUrl(/blog/search-index.json)을
 // 한 번만 불러옵니다 (v1.2.1). 불러오는 동안·실패하면 안내 문구를 보여 주고 목록은 그대로 둡니다.
-// 검색어가 없으면 모든 글을 그대로 보여 주고, Esc나 지우기 버튼으로 검색어를 비웁니다.
-export function PostSearch({
+// 검색어가 없으면 12개씩 나눠 주소의 ?page= 페이지를 보여 주고 (v1.2.4), Esc나 지우기 버튼으로 검색어를 비웁니다.
+// 검색은 페이지와 상관없이 모든 글에서 찾고, 결과는 나누지 않고 모두 보여 줍니다.
+// 정적 페이지에는 ?page=가 없으므로 빌드 때는 1페이지를 그려 두고, 브라우저에서 주소를 읽어 바꿉니다 (Suspense 필요).
+export function PostSearch(props: PostSearchProps) {
+  return (
+    <Suspense fallback={<PostSearchView {...props} requestedPage={1} />}>
+      <PostSearchFromUrl {...props} />
+    </Suspense>
+  )
+}
+
+function PostSearchFromUrl(props: PostSearchProps) {
+  return <PostSearchView {...props} requestedPage={Number(useSearchParams().get("page"))} />
+}
+
+function PostSearchView({
   items,
   indexUrl,
   locale = "ko",
-}: {
-  items: SearchItem[]
-  indexUrl: string
-  locale?: Locale
-}) {
+  requestedPage,
+}: PostSearchProps & { requestedPage: number }) {
   const t = UI[locale]
   const [query, setQuery] = useState("")
   const [index, setIndex] = useState<IndexState>({ status: "idle" })
   const requested = useRef(false)
+  const top = useRef<HTMLDivElement>(null)
 
   const loadIndex = () => {
     if (requested.current) return
@@ -73,6 +91,11 @@ export function PostSearch({
       })
     : items
 
+  // 숫자가 아니거나 범위를 벗어난 ?page=는 가까운 페이지로 맞춥니다
+  const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
+  const page = Math.min(Math.max(1, Math.trunc(requestedPage) || 1), pageCount)
+  const visible = searching ? shown : shown.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+
   // 검색창 아래 한 줄 안내: 결과 개수, 또는 인덱스를 불러오는 중·실패
   const status =
     terms.length === 0
@@ -84,7 +107,7 @@ export function PostSearch({
           : t.searchLoading
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
+    <div ref={top} className="flex min-w-0 scroll-mt-20 flex-col gap-6">
       <div className="flex flex-col gap-2">
         <div className="relative">
           <SearchIcon
@@ -130,12 +153,20 @@ export function PostSearch({
         </p>
       ) : (
         <ul className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
-          {shown.map((item, i) => (
+          {visible.map((item, i) => (
             <Reveal as="li" key={item.slug} delay={(i % COLUMNS) * STAGGER}>
               {item.card}
             </Reveal>
           ))}
         </ul>
+      )}
+      {!searching && (
+        <Pagination
+          page={page}
+          pageCount={pageCount}
+          onNavigate={() => top.current?.scrollIntoView()}
+          locale={locale}
+        />
       )}
     </div>
   )
